@@ -1,0 +1,786 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ReactFlow,
+  Background,
+  BackgroundVariant,
+  ConnectionMode,
+  ConnectionLineType,
+  useReactFlow,
+  useUpdateNodeInternals,
+} from '@xyflow/react';
+import ArchNode from './ArchNode.jsx';
+import ArchEdge from './ArchEdge.jsx';
+import { PlusIcon, CodeIcon, LogoIcon, HandIcon } from './Icons.jsx';
+import { isEditableTarget } from '../utils/dom.js';
+import { FIT_PADDING } from '../utils/viewport.js';
+
+const NODE_TYPES = { arch: ArchNode };
+const EDGE_TYPES = { arch: ArchEdge };
+
+const DIRECTION_ZH = { left: '左', right: '右', up: '上', down: '下' };
+
+// 移动模式（抓手）：只有画布外的浮层（空态/错误条/加载）与 React Flow 自带的控制面板保持可点；
+// 卡片、连线、连线标签、卡片内按钮等一律不拦截，保证「压在卡片/连线任意位置拖拽都只平移画布」。
+const PAN_BLOCK_SELECTOR =
+  '.canvas-empty, .canvas-error-banner, .canvas-loading, .react-flow__controls, .react-flow__minimap, .react-flow__panel';
+
+function shouldIgnorePanEvent(target) {
+  return Boolean(target instanceof Element && target.closest(PAN_BLOCK_SELECTOR));
+}
+
+// 窄屏断点与样式表的 max-width: 760px 保持一致：点选卡片只选中、不自动弹底部抽屉
+const NARROW_VIEWPORT_QUERY = '(max-width: 760px)';
+function isNarrowViewport() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(NARROW_VIEWPORT_QUERY).matches
+  );
+}
+
+// React Flow 的读屏文案全部中文化，避免出现英文
+const ARIA_LABEL_CONFIG = {
+  'node.a11yDescription.default': '卡片。按回车或空格选中并打开属性，按 Delete 删除；按 Tab 在卡片与连线间切换焦点。',
+  'node.a11yDescription.keyboardDisabled': '当前已关闭卡片的键盘移动',
+  'node.a11yDescription.ariaLiveMessage': ({ direction, x, y }) =>
+    `已向${DIRECTION_ZH[direction] || direction}移动到横坐标 ${x}，纵坐标 ${y}`,
+  'edge.a11yDescription.default': '连线。按回车或空格选中并打开属性，按 Delete 删除；按 Tab 在卡片与连线间切换焦点。',
+  'controls.ariaLabel': '画布控制',
+  'controls.zoomIn.ariaLabel': '放大画布',
+  'controls.zoomOut.ariaLabel': '缩小画布',
+  'controls.fitView.ariaLabel': '适应画面',
+  'controls.interactive.ariaLabel': '切换交互',
+  'minimap.ariaLabel': '画布缩略图',
+  'handle.ariaLabel': '连接点',
+};
+
+const RF_PROPS = {
+  proOptions: { hideAttribution: true },
+  deleteKeyCode: null,
+  selectionKeyCode: null,
+  multiSelectionKeyCode: null,
+  panActivationKeyCode: null,
+  connectionMode: ConnectionMode.Strict,
+  connectionRadius: 30,
+  connectionLineType: ConnectionLineType.Bezier,
+  defaultViewport: { x: 0, y: 0, zoom: 1 },
+  minZoom: 0.25,
+  maxZoom: 2,
+  panOnScroll: false,
+  zoomOnDoubleClick: false,
+  zoomOnScroll: true,
+  zoomOnPinch: true,
+  panOnDrag: true,
+  nodesDraggable: true,
+  nodesConnectable: true,
+  nodesFocusable: true,
+  edgesFocusable: true,
+  elementsSelectable: false,
+  selectNodesOnDrag: false,
+  elevateNodesOnSelect: false,
+  elevateEdgesOnSelect: false,
+};
+
+function nodeAriaLabel(n) {
+  const title = String(n?.title || '').trim() || '未命名节点';
+  const detail = String(n?.detail || '').trim();
+  return `卡片 ${n?.id || ''}：${title}${detail ? `，简介：${detail}` : ''}`;
+}
+
+function edgeAriaLabel(e) {
+  const label = String(e?.label || '').trim();
+  return `连线 ${e?.source || ''} 到 ${e?.target || ''}${label ? `，关系：${label}` : ''}`;
+}
+
+/**
+ * 无限画布容器：React Flow 承载自定义卡片与连线，并处理视图定位、留白与空态覆盖层。
+ * 所有业务状态都从 store（useBoardStore）传入，避免画布与状态层耦合。
+ */
+export default function Canvas({ store }) {
+  const rf = useReactFlow();
+  const updateNodeInternals = useUpdateNodeInternals();
+  const storeRef = useRef(store);
+  storeRef.current = store;
+
+  const {
+    doc,
+    positions,
+    layoutDir,
+    selection,
+    highlightIds,
+    editingEdgeId,
+    viewportTarget,
+    fitRequest,
+    loadingBoard,
+    loadError,
+    listLoaded,
+    boards,
+    canvasMode,
+    spacePanning,
+    effectiveMode,
+  } = store;
+
+  // 画布交互模式：空格按住期间 effectiveMode 也切换为 pan，使卡片/连线立即锁定、底部药丸实时高亮
+  const resolvedMode =
+    effectiveMode === 'pan' || effectiveMode === 'select'
+      ? effectiveMode
+      : spacePanning
+        ? 'pan'
+        : canvasMode === 'pan'
+          ? 'pan'
+          : 'select';
+  const isPanMode = resolvedMode === 'pan';
+  const isPanModeRef = useRef(isPanMode);
+  isPanModeRef.current = isPanMode;
+  const [isPanning, setIsPanning] = useState(false);
+  const [openMenuNodeId, setOpenMenuNodeId] = useState(null);
+
+  // 卡片快捷菜单同一时间只开一个；切方案、移动模式、节点移除时立即收起
+  useEffect(() => {
+    if (isPanMode) setOpenMenuNodeId(null);
+  }, [isPanMode]);
+
+  useEffect(() => {
+    setOpenMenuNodeId(null);
+  }, [doc.id]);
+
+  useEffect(() => {
+    if (!openMenuNodeId) return;
+    if (!doc.nodes.some((n) => n.id === openMenuNodeId)) setOpenMenuNodeId(null);
+  }, [doc.nodes, openMenuNodeId]);
+  const stageRef = useRef(null);
+  const panRef = useRef(null);
+
+  // 把 React Flow 的实例方法交给 store（新增卡片定位、缩放按钮、排版后适应画面）
+  useEffect(() => {
+    storeRef.current.registerCanvasApi({
+      screenToFlowPosition: (pos) => rf.screenToFlowPosition(pos),
+      fitView: (opts) => rf.fitView(opts),
+      setViewport: (vp, opts) => rf.setViewport(vp, opts),
+      zoomIn: (opts) => rf.zoomIn(opts),
+      zoomOut: (opts) => rf.zoomOut(opts),
+      getViewport: () => rf.getViewport(),
+    });
+  });
+
+  // 稳定回调：节点/连线 data 里的回调永远引用这个对象，避免每次渲染重建卡片数据
+  const handlersRef = useRef(null);
+  if (!handlersRef.current) {
+    handlersRef.current = {
+      onCommitField: (...args) => storeRef.current.updateNodeField(...args),
+      onStartEdit: () => {
+        setOpenMenuNodeId(null);
+        storeRef.current.startInlineEdit();
+      },
+      onEndEdit: () => storeRef.current.endInlineEdit(),
+      // 卡片悬停菜单（形态 / 颜色 / 对照卡 / 删除）
+      onMenuOpenChange: (nodeId, open) =>
+        setOpenMenuNodeId((prev) => (open ? nodeId : prev === nodeId ? null : prev)),
+      onSetNodeForm: (nodeId, form) => storeRef.current.setNodeForm(nodeId, form),
+      onSetNodeColor: (nodeId, color) => storeRef.current.setNodeColor(nodeId, color),
+      // 窄屏「更多」菜单顶部「打开属性面板…」：关闭菜单并打开所选卡片的属性抽屉（inspect 页）
+      onOpenInspector: (id) => {
+        setOpenMenuNodeId(null);
+        storeRef.current.selectNode(id, { open: true });
+      },
+      onEditCompareHeaders: (nodeId) => {
+        setOpenMenuNodeId(null);
+        storeRef.current.openCompareTitleEditor(nodeId);
+      },
+      onRequestDeleteNode: (nodeId) => {
+        setOpenMenuNodeId(null);
+        storeRef.current.openDeleteNodeDialog(nodeId);
+      },
+      onQuickSerial: (id) => storeRef.current.addSerialChild(id),
+      onQuickSibling: (id) => storeRef.current.addSibling(id),
+      onStartEditEdge: (id) => storeRef.current.startEdgeEdit(id),
+      onCommitLabel: (id, label) => storeRef.current.commitEdgeLabel(id, label),
+      onCancelEditEdge: () => storeRef.current.stopEdgeEdit(),
+      // 任务卡完成态（乐观更新，支持撤销与保存失败回滚）
+      onToggleTaskDone: (id) => storeRef.current.toggleTaskDone(id),
+      onSetNodeTaskDone: (id, done) => storeRef.current.setNodeTaskDone(id, done),
+      // 对照卡双栏编辑（乐观更新，支持撤销与保存失败回滚）
+      onUpdateCompareColumns: (id, updater) => storeRef.current.updateCompareColumns(id, updater),
+      onSwapCompareColumns: (id) => storeRef.current.swapCompareColumns(id),
+      onAddCompareItem: (id, side, text, index) => storeRef.current.addCompareItem(id, side, text, index),
+      onUpdateCompareItem: (id, side, index, text) => storeRef.current.updateCompareItem(id, side, index, text),
+      onRemoveCompareItem: (id, side, index) => storeRef.current.removeCompareItem(id, side, index),
+      onSetCompareTitles: (id, leftTitle, rightTitle) => storeRef.current.setCompareTitles(id, leftTitle, rightTitle),
+    };
+  }
+  const handlers = handlersRef.current;
+
+  // React Flow 13 会把节点尺寸（measured）缓存在传入的节点对象上；
+  // 若每次渲染都重建节点对象且丢失 measured，节点会短暂甚至持续被隐藏。
+  // 这里做两件事：1) 缓存实测尺寸，新建节点对象时带上；2) 内容/位置未变的节点复用同一个对象。
+  const measuredRef = useRef(new Map());
+  const rfNodeCacheRef = useRef(new Map());
+
+  const rfNodes = useMemo(() => {
+    const cache = rfNodeCacheRef.current;
+    const nextIds = new Set(doc.nodes.map((n) => n.id));
+    for (const id of [...cache.keys()]) {
+      if (!nextIds.has(id)) {
+        cache.delete(id);
+        measuredRef.current.delete(id);
+      }
+    }
+    return doc.nodes.map((n) => {
+      const rawPos = positions[n.id] || { x: 0, y: 0 };
+      const posX = Math.round(rawPos.x * 100) / 100;
+      const posY = Math.round(rawPos.y * 100) / 100;
+      const isSelected = selection?.type === 'node' && selection.id === n.id;
+      const isSynced = highlightIds.has(n.id);
+      const isMenuOpen = openMenuNodeId === n.id;
+      const cached = cache.get(n.id);
+      if (
+        cached &&
+        cached.data.title === n.title &&
+        cached.data.detail === n.detail &&
+        cached.data.details === n.details &&
+        cached.data.tags === n.tags &&
+        cached.data.layoutDir === layoutDir &&
+        cached.data.isSelected === isSelected &&
+        cached.data.isSynced === isSynced &&
+        cached.data.isMenuOpen === isMenuOpen &&
+        cached.data.canvasMode === resolvedMode &&
+        cached.data.isPanMode === isPanMode &&
+        cached.draggable === !isPanMode &&
+        cached.connectable === !isPanMode &&
+        cached.position.x === posX &&
+        cached.position.y === posY
+      ) {
+        return cached;
+      }
+      const measured = measuredRef.current.get(n.id);
+      const nextNode = {
+        id: n.id,
+        type: 'arch',
+        position: { x: posX, y: posY },
+        data: {
+          title: n.title,
+          detail: n.detail,
+          details: n.details,
+          tags: n.tags,
+          layoutDir,
+          isSelected,
+          isSynced,
+          isMenuOpen,
+          canvasMode: resolvedMode,
+          isPanMode,
+          onMenuOpenChange: handlers.onMenuOpenChange,
+          onCommitField: handlers.onCommitField,
+          onStartEdit: handlers.onStartEdit,
+          onEndEdit: handlers.onEndEdit,
+          onSetNodeForm: handlers.onSetNodeForm,
+          onSetNodeColor: handlers.onSetNodeColor,
+          onEditCompareHeaders: handlers.onEditCompareHeaders,
+          onRequestDeleteNode: handlers.onRequestDeleteNode,
+          onQuickSerial: handlers.onQuickSerial,
+          onQuickSibling: handlers.onQuickSibling,
+          onOpenInspector: handlers.onOpenInspector,
+          onToggleTaskDone: handlers.onToggleTaskDone,
+          onSetNodeTaskDone: handlers.onSetNodeTaskDone,
+          onUpdateCompareColumns: handlers.onUpdateCompareColumns,
+          onSwapCompareColumns: handlers.onSwapCompareColumns,
+          onAddCompareItem: handlers.onAddCompareItem,
+          onUpdateCompareItem: handlers.onUpdateCompareItem,
+          onRemoveCompareItem: handlers.onRemoveCompareItem,
+          onSetCompareTitles: handlers.onSetCompareTitles,
+        },
+        measured: measured ? { width: measured.width, height: measured.height } : undefined,
+        className: isPanMode ? 'is-node-pan-locked' : undefined,
+        draggable: !isPanMode,
+        selectable: false,
+        connectable: !isPanMode,
+        focusable: true,
+        ariaLabel: nodeAriaLabel(n),
+        ariaRole: 'group',
+        domAttributes: {
+          'aria-roledescription': '卡片',
+          'aria-keyshortcuts': 'Enter Space Delete',
+        },
+      };
+      cache.set(n.id, nextNode);
+      return nextNode;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.nodes, positions, layoutDir, selection, highlightIds, resolvedMode, openMenuNodeId]);
+
+  const rfEdges = useMemo(
+    () =>
+      doc.edges.map((e) => ({
+        id: e.id,
+        type: 'arch',
+        source: e.source,
+        target: e.target,
+        sourceHandle: 'out',
+        targetHandle: 'in',
+        data: {
+          label: e.label || '',
+          isSelected: selection?.type === 'edge' && selection.id === e.id,
+          isEditing: editingEdgeId === e.id,
+          onStartEdit: handlers.onStartEditEdge,
+          onCommitLabel: handlers.onCommitLabel,
+          onCancelEdit: handlers.onCancelEditEdge,
+        },
+        selectable: false,
+        focusable: true,
+        ariaLabel: edgeAriaLabel(e),
+        ariaRole: 'button',
+        domAttributes: {
+          'aria-roledescription': '连线',
+          'aria-keyshortcuts': 'Enter Space Delete',
+        },
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc.edges, selection, editingEdgeId],
+  );
+
+  // 切方案/载入时应用视图：优先恢复保存的视口；没有视口时自动适应画面
+  useEffect(() => {
+    if (!viewportTarget) return undefined;
+    let cancelled = false;
+    const run = async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (cancelled) return;
+      let vp = viewportTarget.viewport;
+      const cur = storeRef.current;
+      if (vp && Number.isFinite(vp.x) && Number.isFinite(vp.y) && Number.isFinite(vp.zoom)) {
+        // 四边安全区：恢复保存的旧视口时，按每张卡片的完整外框（含宽高）检查是否越界，
+        // 避免只校验左上角而让最右/最下的卡片及端口被窗口边缘裁切。
+        let offscreen = false;
+        if (cur.doc.nodes.length) {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const n of cur.doc.nodes) {
+            const p = cur.positions[n.id];
+            if (!p) continue;
+            const el = document.querySelector(`.react-flow__node[data-id="${CSS.escape(n.id)}"]`);
+            const measured = measuredRef.current.get(n.id);
+            const width = measured?.width || el?.offsetWidth || 232;
+            const height = measured?.height || el?.offsetHeight || 150;
+            const sx = p.x * vp.zoom + vp.x;
+            const sy = p.y * vp.zoom + vp.y;
+            const ex = sx + width * vp.zoom;
+            const ey = sy + height * vp.zoom;
+            if (sx < minX) minX = sx;
+            if (sy < minY) minY = sy;
+            if (ex > maxX) maxX = ex;
+            if (ey > maxY) maxY = ey;
+          }
+          if (Number.isFinite(minX) && Number.isFinite(minY)) {
+            if (minX > window.innerWidth - 140 || minY > window.innerHeight - 160) offscreen = true;
+            let adjX = vp.x;
+            let adjY = vp.y;
+            if (minY < 78) adjY += 78 - minY;
+            if (minX < 18) adjX += 18 - minX;
+            const shiftX = adjX - vp.x;
+            const shiftY = adjY - vp.y;
+            // 平移后若仍有卡片贴边/越界，交由 fitView 统一留白适应
+            if (
+              minX + shiftX < 18 ||
+              minY + shiftY < 78 ||
+              maxX + shiftX > window.innerWidth - 18 ||
+              maxY + shiftY > window.innerHeight - 78
+            ) {
+              offscreen = true;
+            }
+            vp = { ...vp, x: adjX, y: adjY };
+          }
+        }
+        if (!offscreen) {
+          await rf.setViewport({ x: vp.x, y: vp.y, zoom: vp.zoom }, { duration: 0 });
+          return;
+        }
+      }
+      if (!storeRef.current.doc.nodes.length) {
+        await rf.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 0 });
+        return;
+      }
+      for (let i = 0; i < 12; i += 1) {
+        if (cancelled) return;
+        const ok = await rf.fitView({ padding: FIT_PADDING, duration: 0 });
+        if (ok) return;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewportTarget]);
+
+  // 一键排版 / 外部新增卡片后，平滑适应画面
+  useEffect(() => {
+    if (!fitRequest || !fitRequest.nonce) return undefined;
+    let cancelled = false;
+    const run = async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      for (let i = 0; i < 8; i += 1) {
+        if (cancelled) return;
+        const ok = await rf.fitView({ duration: 240, ...(fitRequest.options || {}), padding: FIT_PADDING });
+        if (ok) return;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitRequest]);
+
+  // 排版方向变化后，卡片手柄位置改变，通知 React Flow 重新测量连接点
+  useEffect(() => {
+    if (!doc.nodes.length) return undefined;
+    const timer = setTimeout(() => {
+      doc.nodes.forEach((n) => updateNodeInternals(n.id));
+    }, 40);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutDir]);
+
+  function handleNodesChange(changes) {
+    const positionChanges = [];
+    for (const c of changes || []) {
+      if (!c) continue;
+      if (c.type === 'position' && c.position) {
+        // 移动模式下卡片世界坐标绝不变动（任何意外的位置变更都不落地）
+        if (isPanModeRef.current) continue;
+        positionChanges.push(c);
+      } else if (c.type === 'dimensions' && c.dimensions) {
+        // 记录实测尺寸并写回缓存节点对象，下一次重建节点时不会丢失 measured
+        const dims = { width: c.dimensions.width, height: c.dimensions.height };
+        measuredRef.current.set(c.id, dims);
+        const cached = rfNodeCacheRef.current.get(c.id);
+        if (cached) cached.measured = { width: dims.width, height: dims.height };
+      }
+    }
+    if (positionChanges.length) store.applyPositionChanges(positionChanges);
+  }
+
+  function handleConnect(connection) {
+    store.connectNodes(connection);
+  }
+
+  function isValidConnection(connection) {
+    if (!connection || !connection.source || !connection.target) return false;
+    if (connection.source === connection.target) return false;
+    return !doc.edges.some((e) => e.source === connection.source && e.target === connection.target);
+  }
+
+  // 鼠标/触控点击画布对象后主动移出节点/连线容器的焦点，保留「选中后按 Tab 新增下游」的既有操作；
+  // 键盘 Tab 聚焦不会触发 click（detail === 0），焦点留在卡片或连线上用于键盘导航与 Enter/空格选中。
+  function blurCanvasPointerFocus(event) {
+    if (!event || event.detail <= 0 || typeof document === 'undefined') return;
+    const active = document.activeElement;
+    if (active && active !== document.body && typeof active.blur === 'function' && active.matches?.('.react-flow__node, .react-flow__edge')) {
+      active.blur();
+    }
+  }
+
+  // ---------- 移动模式（pan）：在任何位置按下拖拽都只平移画布 ----------
+  function handleStagePointerDownCapture(event) {
+    if (!isPanMode) return;
+    if (event.button !== 0 && event.button !== 1) return;
+    if (shouldIgnorePanEvent(event.target)) return;
+    const stage = event.currentTarget;
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      stage.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* 指针捕获不可用时仍可通过移动事件平移 */
+    }
+    const vp = rf.getViewport();
+    panRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      vp: {
+        x: Number.isFinite(vp?.x) ? vp.x : 0,
+        y: Number.isFinite(vp?.y) ? vp.y : 0,
+        zoom: Number.isFinite(vp?.zoom) ? vp.zoom : 1,
+      },
+      moved: false,
+      last: null,
+    };
+    setIsPanning(true);
+  }
+
+  function handleStagePointerMove(event) {
+    const pan = panRef.current;
+    if (!pan || pan.pointerId !== event.pointerId) return;
+    const dx = event.clientX - pan.startX;
+    const dy = event.clientY - pan.startY;
+    if (!pan.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+    pan.moved = true;
+    const next = {
+      x: Math.round((pan.vp.x + dx) * 100) / 100,
+      y: Math.round((pan.vp.y + dy) * 100) / 100,
+      zoom: pan.vp.zoom,
+    };
+    pan.last = next;
+    void rf.setViewport(next, { duration: 0 });
+  }
+
+  function finishStagePan(event) {
+    const pan = panRef.current;
+    if (!pan) return;
+    if (event && pan.pointerId != null && pan.pointerId !== event.pointerId) return;
+    panRef.current = null;
+    setIsPanning(false);
+    const stage = stageRef.current;
+    if (stage && pan.pointerId != null) {
+      try {
+        if (stage.hasPointerCapture?.(pan.pointerId)) stage.releasePointerCapture(pan.pointerId);
+      } catch {
+        /* 忽略释放异常 */
+      }
+    }
+    if (pan.last) storeRef.current.recordViewport(pan.last);
+  }
+
+  function handleStagePointerUp(event) {
+    finishStagePan(event);
+  }
+
+  function handleStagePointerCancel(event) {
+    finishStagePan(event);
+  }
+
+  function handleStageLostPointerCapture(event) {
+    const pan = panRef.current;
+    if (pan && pan.pointerId === event.pointerId) finishStagePan(null);
+  }
+
+  // 移动模式下吞掉卡片/连线/画布上的点击与双击，绝不打开抽屉、退出选中或进入原地编辑
+  function handleStageClickCapture(event) {
+    if (!isPanMode) return;
+    if (shouldIgnorePanEvent(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  // 按住空格期间松开时（或切回选取模式时）立即结束未完成的平移并落盘视口
+  useEffect(() => {
+    if (isPanMode) return;
+    const pan = panRef.current;
+    if (!pan) return;
+    panRef.current = null;
+    setIsPanning(false);
+    const stage = stageRef.current;
+    if (stage && pan.pointerId != null) {
+      try {
+        if (stage.hasPointerCapture?.(pan.pointerId)) stage.releasePointerCapture(pan.pointerId);
+      } catch {
+        /* 忽略释放异常 */
+      }
+    }
+    if (pan.last) storeRef.current.recordViewport(pan.last);
+  }, [isPanMode]);
+
+  function handleNodeClick(event, node) {
+    if (isPanMode) return;
+    setOpenMenuNodeId(null);
+    if (isEditableTarget(event.target)) return;
+    blurCanvasPointerFocus(event);
+    const current = storeRef.current;
+    if (isNarrowViewport()) {
+      // 窄屏：只选中卡片，不自动弹底部抽屉；若抽屉正开着则收起，让快捷条立即可见
+      current.selectNode(node.id);
+      if (current.drawerOpen) current.closeDrawer();
+      return;
+    }
+    current.selectNode(node.id, { open: true });
+  }
+
+  function handleEdgeClick(event, edge) {
+    event.stopPropagation?.();
+    if (isPanMode) return;
+    setOpenMenuNodeId(null);
+    blurCanvasPointerFocus(event);
+    store.startEdgeEdit(edge.id);
+  }
+
+  function handlePaneClick() {
+    if (isPanMode) return;
+    setOpenMenuNodeId(null);
+    const current = storeRef.current;
+    // 窄屏：抽屉开着时点空白只收起抽屉，保留选中态与快捷条；抽屉已收起时沿用取消选中
+    if (isNarrowViewport() && current.drawerOpen) {
+      current.closeDrawer();
+      return;
+    }
+    current.handlePaneClick();
+  }
+
+  const showLoadError = listLoaded && Boolean(loadError) && !loadingBoard;
+  const showErrorCard = showLoadError && !doc.id;
+  const showErrorBanner = showLoadError && Boolean(doc.id);
+  const showNoBoards = listLoaded && boards.length === 0 && !loadingBoard && !showLoadError;
+  const showEmptyBoard = listLoaded && boards.length > 0 && doc.id && doc.nodes.length === 0 && !loadingBoard;
+  const showLoading = loadingBoard || (listLoaded && boards.length > 0 && !doc.id && !loadError);
+
+  return (
+    <div
+      ref={stageRef}
+      className={`canvas-stage${isPanMode ? ' is-pan-mode' : ''}${isPanning ? ' is-panning' : ''}`.trim()}
+      data-canvas-mode={resolvedMode}
+      style={isPanMode ? { cursor: isPanning ? 'grabbing' : 'grab' } : undefined}
+      onPointerDownCapture={handleStagePointerDownCapture}
+      onPointerMove={handleStagePointerMove}
+      onPointerUp={handleStagePointerUp}
+      onPointerCancel={handleStagePointerCancel}
+      onLostPointerCapture={handleStageLostPointerCapture}
+      onClickCapture={handleStageClickCapture}
+      onDoubleClickCapture={handleStageClickCapture}
+    >
+      <ReactFlow
+        {...RF_PROPS}
+        nodes={rfNodes}
+        edges={rfEdges}
+        nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
+        onNodesChange={handleNodesChange}
+        onConnect={handleConnect}
+        isValidConnection={isValidConnection}
+        onNodeClick={handleNodeClick}
+        onEdgeClick={handleEdgeClick}
+        onPaneClick={handlePaneClick}
+        onMove={() => setOpenMenuNodeId((prev) => (prev ? null : prev))}
+        onNodeDragStart={() => {
+          setOpenMenuNodeId(null);
+          if (!isPanMode) store.handleNodeDragStart();
+        }}
+        onNodeDragStop={() => store.handleNodeDragStop()}
+        onMoveEnd={(_event, viewport) => store.recordViewport(viewport)}
+        nodesDraggable={!isPanMode}
+        nodesConnectable={!isPanMode}
+        panOnDrag={true}
+        panActivationKeyCode={null}
+        connectionLineStyle={{ stroke: 'var(--edge-active)', strokeWidth: 2 }}
+        ariaLabelConfig={ARIA_LABEL_CONFIG}
+        className={`arch-flow${isPanMode ? ' is-pan-mode' : ''}${isPanning ? ' is-panning' : ''}`.trim()}
+      >
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={22}
+          size={1.4}
+          color="var(--bg-dot)"
+          bgColor="transparent"
+        />
+      </ReactFlow>
+
+      {isPanMode && (
+        <div className="canvas-mode-hint" role="status" aria-live="polite">
+          <HandIcon size={13} />
+          <span>
+            {spacePanning && canvasMode !== 'pan'
+              ? '临时抓手：松开空格回到选取模式'
+              : '移动模式：拖拽任意位置平移画布'}
+          </span>
+        </div>
+      )}
+
+      {showLoading && (
+        <div className="canvas-loading" role="status">
+          正在载入方案…
+        </div>
+      )}
+
+      {showErrorCard && (
+        <div className="canvas-empty" role="alert">
+          <div className="empty-card">
+            <div className="empty-mark" aria-hidden="true">
+              <LogoIcon size={26} />
+            </div>
+            <h2 className="empty-title">方案载入失败</h2>
+            <p className="empty-desc">{loadError.message || '读取方案失败，请稍后重试。'}</p>
+            <div className="empty-actions">
+              <button type="button" className="btn btn-primary" onClick={() => store.retryLoad()}>
+                重试
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => store.reloadBoards()}>
+                刷新方案列表
+              </button>
+            </div>
+            <p className="empty-kbd">方案文件仍保存在本地 boards 目录，可稍后重试读取。</p>
+          </div>
+        </div>
+      )}
+
+      {showErrorBanner && (
+        <div className="canvas-error-banner" role="alert">
+          <span className="canvas-error-text">{loadError.message || '读取方案失败'}</span>
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => store.retryLoad()}>
+            重试
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            aria-label="关闭载入失败提示"
+            onClick={() => store.dismissLoadError()}
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
+      {showNoBoards && (
+        <div className="canvas-empty">
+          <div className="empty-card">
+            <div className="empty-mark">
+              <LogoIcon size={26} />
+            </div>
+            <h2 className="empty-title">还没有任何方案</h2>
+            <p className="empty-desc">
+              {store.connected
+                ? '新建一份空白方案，把想法拆成卡片，再用连线串起上下游与并行分支。'
+                : '暂时连不上本地服务，请确认后端已启动（默认端口 4173），然后重新连接。'}
+            </p>
+            <div className="empty-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => store.openDialog({ type: 'new', defaultValue: store.suggestBoardTitle() })}
+              >
+                <PlusIcon size={15} />
+                <span>新建方案</span>
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => store.reconnectNow()}>
+                重新连接
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEmptyBoard && (
+        <div className="canvas-empty">
+          <div className="empty-card">
+            <h2 className="empty-title">这张画布还是空的</h2>
+            <p className="empty-desc">新增第一张卡片，或者打开「AI 源码」粘贴一份现成的 .arch.md 生成架构图。</p>
+            <div className="empty-actions">
+              <button type="button" className="btn btn-primary" onClick={() => store.addBoardNode()}>
+                <PlusIcon size={15} />
+                <span>新增第一张卡片</span>
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => store.openDrawer('source')}>
+                <CodeIcon size={15} />
+                <span>打开 AI 源码</span>
+              </button>
+            </div>
+            <p className="empty-kbd">
+              选中卡片后按 Tab 新增下游、按 Enter 新增并列兄弟；按 Esc 取消选中后可用 Tab 聚焦卡片或连线，按 Enter/空格打开属性、Delete 删除。
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

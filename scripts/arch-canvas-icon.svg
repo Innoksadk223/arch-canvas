@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="paper" cx="28%" cy="18%" r="95%">
+      <stop offset="0%" stop-color="#fffdf8"/>
+      <stop offset="55%" stop-color="#f3efe6"/>
+      <stop offset="100%" stop-color="#e6dfd1"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="22" stdDeviation="30" flood-color="#1f1d19" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect x="86" y="70" width="852" height="852" rx="196" fill="url(#paper)" filter="url(#shadow)"/>
+  <rect x="86" y="70" width="852" height="852" rx="196" fill="none" stroke="#2d2a22" stroke-opacity="0.10" stroke-width="4"/>
+  <g transform="translate(232 236) scale(23.2)" fill="none" stroke="#2c5f5d" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3.2" y="4.2" width="7" height="5.8" rx="1.8" fill="#fcfaf5"/>
+    <rect x="13.8" y="14" width="7" height="5.8" rx="1.8" fill="#fcfaf5"/>
+    <path d="M10.2 7.1h3.1a2.4 2.4 0 0 1 2.4 2.4V14"/>
+    <path d="M6.7 10v4.5a2.4 2.4 0 0 0 2.4 2.4h4.7"/>
+    <circle cx="15.7" cy="11.5" r="1.05" fill="#2c5f5d" stroke="none"/>
+  </g>
+</svg>

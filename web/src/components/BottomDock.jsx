@@ -1,0 +1,292 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useReactFlow, useViewport } from '@xyflow/react';
+import { FIT_PADDING } from '../utils/viewport.js';
+import {
+  TidyIcon,
+  LayoutLRIcon,
+  LayoutTBIcon,
+  UndoIcon,
+  RedoIcon,
+  PlusIcon,
+  MinusIcon,
+  FitIcon,
+  PointerIcon,
+  HandIcon,
+} from './Icons.jsx';
+
+/** 测量当前激活模式按钮的几何位置，驱动滑动胶囊（纯 CSS transform，配合弹簧缓动与 reduced-motion 降级） */
+function useSlidingPill(containerRef, activeKey, depsKey) {
+  const [pill, setPill] = useState({ left: 0, width: 0, ready: false });
+
+  const measure = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector('[data-pill-active="true"]');
+    if (!activeEl) {
+      setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    const left = activeEl.offsetLeft;
+    const width = activeEl.offsetWidth;
+    setPill((prev) =>
+      prev.ready && prev.left === left && prev.width === width ? prev : { left, width, ready: width > 0 },
+    );
+  }, [containerRef]);
+
+  useLayoutEffect(() => {
+    measure();
+  }, [measure, activeKey, depsKey]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+    const onResize = () => measure();
+    window.addEventListener('resize', onResize);
+    let ro;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => measure());
+      ro.observe(container);
+    }
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (ro) ro.disconnect();
+    };
+  }, [containerRef, measure]);
+
+  return pill;
+}
+
+/** 底部悬浮工具条：选取/移动模式分段器、一键整理、自动排版（左→右 / 上→下）、撤销重做、增卡、缩放与适应画面 */
+export default function BottomDock({ store }) {
+  const {
+    layoutDir,
+    autoLayout,
+    tidyLayout,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
+    addBoardNode,
+    doc,
+    zoomIn,
+    zoomOut,
+    canvasMode,
+    spacePanning,
+    effectiveMode,
+    setCanvasMode,
+  } = store;
+  const rf = useReactFlow();
+  const { zoom } = useViewport();
+  const barRef = useRef(null);
+  const modeRef = useRef(null);
+  // 按住空格期间 effectiveMode 实时变为 pan，胶囊跟着滑到「移动」，松开后滑回
+  const activeMode =
+    effectiveMode === 'pan' || effectiveMode === 'select'
+      ? effectiveMode
+      : spacePanning
+        ? 'pan'
+        : canvasMode === 'pan'
+          ? 'pan'
+          : 'select';
+  const modePill = useSlidingPill(modeRef, activeMode, activeMode);
+  const hasCards = doc.nodes.length > 0;
+  const disabled = !doc.id;
+
+  function handleFit() {
+    if (!hasCards) {
+      rf.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 220 });
+      return;
+    }
+    rf.fitView({ padding: FIT_PADDING, duration: 280 });
+  }
+
+  // WAI-ARIA Toolbar 方向键在工具栏控件间循环切换（当浏览器尚无原生 focusgroup 时生效）
+  function handleToolbarKeyDown(e) {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const bar = barRef.current;
+    if (!bar) return;
+    const buttons = Array.from(bar.querySelectorAll('button:not(:disabled)'));
+    if (!buttons.length) return;
+    const idx = buttons.indexOf(document.activeElement);
+    if (idx === -1) return;
+    e.preventDefault();
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % buttons.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + buttons.length) % buttons.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = buttons.length - 1;
+    buttons[nextIdx]?.focus();
+  }
+
+  const zoomPct = Math.round((Number.isFinite(zoom) ? zoom : 1) * 100);
+
+  return (
+    <div
+      ref={barRef}
+      className="bottom-dock"
+      role="toolbar"
+      aria-label="画布工具栏"
+      aria-orientation="horizontal"
+      onKeyDown={handleToolbarKeyDown}
+    >
+      <div className="dock-group" role="group" aria-label="画布模式">
+        <div
+          ref={modeRef}
+          className="mode-segmented"
+          data-mode={activeMode}
+          data-space-panning={spacePanning ? 'true' : undefined}
+        >
+          {modePill.ready && (
+            <span
+              className="sliding-pill mode-sliding-pill"
+              aria-hidden="true"
+              style={{
+                width: `${modePill.width}px`,
+                transform: `translate3d(${modePill.left}px, 0, 0)`,
+              }}
+            />
+          )}
+          <button
+            type="button"
+            data-mode="select"
+            data-pill-active={activeMode === 'select' ? 'true' : undefined}
+            className={`mode-btn${activeMode === 'select' ? ' is-active' : ''}`.trim()}
+            aria-pressed={activeMode === 'select'}
+            aria-label="选取模式（V）"
+            title="选取模式（V）：点选、拖拽与编辑卡片"
+            onClick={() => setCanvasMode('select')}
+          >
+            <PointerIcon size={15} />
+          </button>
+          <button
+            type="button"
+            data-mode="pan"
+            data-pill-active={activeMode === 'pan' ? 'true' : undefined}
+            className={`mode-btn${activeMode === 'pan' ? ' is-active' : ''}`.trim()}
+            aria-pressed={activeMode === 'pan'}
+            aria-label="移动模式（H / 按住空格）"
+            title="移动模式（H 或按住空格）：任意位置拖拽平移画布，不会误移卡片"
+            onClick={() => setCanvasMode('pan')}
+          >
+            <HandIcon size={15} />
+          </button>
+        </div>
+      </div>
+
+      <span className="dock-divider" role="separator" aria-orientation="vertical" />
+
+      <div className="dock-group" role="group" aria-label="一键自动排版">
+        <button
+          type="button"
+          className="dock-btn dock-btn-tidy"
+          disabled={disabled}
+          title="一键整理"
+          aria-label="一键整理"
+          onClick={() => tidyLayout()}
+        >
+          <TidyIcon size={16} />
+        </button>
+        <button
+          type="button"
+          className={`dock-btn dock-btn-text ${layoutDir === 'LR' ? 'is-active' : ''}`.trim()}
+          aria-pressed={layoutDir === 'LR'}
+          disabled={disabled || !hasCards}
+          title="一键自动排版：从左到右分层（串联向右推进，并联上下分叉、汇合）"
+          onClick={() => autoLayout('LR')}
+        >
+          <LayoutLRIcon size={16} />
+          <span>左 → 右</span>
+        </button>
+        <button
+          type="button"
+          className={`dock-btn dock-btn-text ${layoutDir === 'TB' ? 'is-active' : ''}`.trim()}
+          aria-pressed={layoutDir === 'TB'}
+          disabled={disabled || !hasCards}
+          title="一键自动排版：从上到下分层（串联向下推进，并联左右分叉、汇合）"
+          onClick={() => autoLayout('TB')}
+        >
+          <LayoutTBIcon size={16} />
+          <span>上 → 下</span>
+        </button>
+      </div>
+
+      <span className="dock-divider" role="separator" aria-orientation="vertical" />
+
+      <div className="dock-group" role="group" aria-label="撤销与重做">
+        <button
+          type="button"
+          className="dock-btn"
+          disabled={disabled || !canUndo}
+          title="撤销（⌘Z / Ctrl+Z）"
+          aria-label="撤销"
+          onClick={() => undo()}
+        >
+          <UndoIcon size={16} />
+        </button>
+        <button
+          type="button"
+          className="dock-btn"
+          disabled={disabled || !canRedo}
+          title="重做（⇧⌘Z / Ctrl+Shift+Z）"
+          aria-label="重做"
+          onClick={() => redo()}
+        >
+          <RedoIcon size={16} />
+        </button>
+      </div>
+
+      <span className="dock-divider" role="separator" aria-orientation="vertical" />
+
+      <div className="dock-group" role="group" aria-label="新增卡片">
+        <button
+          type="button"
+          className="dock-btn dock-btn-text dock-btn-add"
+          disabled={disabled}
+          title="在当前视野中央新增一张卡片"
+          onClick={() => addBoardNode()}
+        >
+          <PlusIcon size={15} />
+          <span>新增卡片</span>
+        </button>
+      </div>
+
+      <span className="dock-divider" role="separator" aria-orientation="vertical" />
+
+      <div className="dock-group" role="group" aria-label="缩放与视角">
+        <button
+          type="button"
+          className="dock-btn"
+          disabled={disabled}
+          title="缩小画布"
+          aria-label="缩小画布"
+          onClick={() => zoomOut()}
+        >
+          <MinusIcon size={15} />
+        </button>
+        <span className="zoom-readout" title="当前缩放比例" aria-live="off">
+          {zoomPct}%
+        </span>
+        <button
+          type="button"
+          className="dock-btn"
+          disabled={disabled}
+          title="放大画布"
+          aria-label="放大画布"
+          onClick={() => zoomIn()}
+        >
+          <PlusIcon size={15} />
+        </button>
+        <button
+          type="button"
+          className="dock-btn"
+          disabled={disabled || !hasCards}
+          title="适应画面：把所有卡片收进视野"
+          aria-label="适应画面"
+          onClick={handleFit}
+        >
+          <FitIcon size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}

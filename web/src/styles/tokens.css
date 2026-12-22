@@ -1,0 +1,396 @@
+/* ==========================================================================
+   架构协同画板 · 设计变量（tokens）
+   三套低饱和实体材质主题（无霓虹渐变、无卡片单侧彩条）：
+     1) atelier  制图室宣纸（暖手工纸质感 + 黛青墨点缀）— 默认
+     2) aluminum 雾铝工作台（阳极氧化雾铝 + 冷静钴蓝）
+     3) nocturne 暗岩夜灯（深岩微暖桌面 + 暖黄铜）
+   切换方式：document.documentElement.dataset.theme = 'atelier' | 'aluminum' | 'nocturne'
+   ========================================================================== */
+
+:root {
+  /* 字体：系统中文黑体 + 表格等宽数字，等宽仅用于编号、路径与源码 */
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 尺寸与非对称节奏（保持卡片宽度与预设/dagre 排布基线一致，不挤压连线通道） */
+  --node-width: 232px;
+  --node-width-wide: 372px;
+  --node-height-est: 122px;
+  --drawer-width: 344px;
+  --topbar-offset: 16px;
+  --topbar-side: 18px;
+  --dock-bottom: 18px;
+  --canvas-safe-top: 74px;
+  --canvas-safe-bottom: 78px;
+  --panel-padding: 16px;
+
+  /* 圆角阶梯 */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* 动效时长与弹簧曲线（先声明 cubic-bezier 回退，现代浏览器由 @supports 升级为物理 linear() 弹簧） */
+  --dur-instant: 90ms;
+  --dur-fast: 150ms;
+  --dur-base: 240ms;
+  --dur-slow: 360ms;
+  --dur-slower: 520ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --ease-spring-soft: cubic-bezier(0.2, 1.08, 0.32, 1);
+  --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* 层级 */
+  --z-canvas: 0;
+  --z-drawer: 25;
+  --z-chrome: 30;
+  --z-dialog: 60;
+  --z-toast: 70;
+
+  /* ---------- 主题一：制图室宣纸 Atelier Paper（默认） ---------- */
+  color-scheme: light;
+  --bg-canvas: #f3efe6;
+  --bg-canvas-grain: radial-gradient(120% 90% at 18% 8%, rgba(255, 252, 246, 0.55), transparent 58%),
+    radial-gradient(100% 80% at 86% 92%, rgba(214, 203, 184, 0.34), transparent 62%);
+  --bg-dot: rgba(48, 43, 35, 0.145);
+  --surface-card: #fcfaf5;
+  --surface-card-hover: #fffefb;
+  --surface-chrome: rgba(252, 250, 245, 0.86);
+  --surface-chrome-solid: #fcfaf5;
+  --surface-subtle: #e9e2d4;
+  --surface-pill: #eee8dc;
+  --surface-inset: rgba(45, 41, 34, 0.042);
+  --surface-highlight: rgba(255, 255, 255, 0.78);
+
+  --border-hair: rgba(45, 41, 34, 0.105);
+  --border-mid: rgba(45, 41, 34, 0.17);
+  --border-strong: rgba(45, 41, 34, 0.27);
+
+  --ink-1: #1f1d19;
+  --ink-2: #555047;
+  --ink-3: #837c70;
+
+  --accent: #2c5f5d;
+  --accent-hover: #244f4d;
+  --accent-soft: rgba(44, 95, 93, 0.105);
+  --accent-soft-strong: rgba(44, 95, 93, 0.19);
+  --accent-ink: #fcfaf5;
+
+  --warn: #a6592e;
+  --warn-soft: rgba(166, 89, 46, 0.115);
+  --ok: #38694a;
+  --ok-soft: rgba(56, 105, 74, 0.115);
+  --danger: #ad432e;
+  --danger-soft: rgba(173, 67, 46, 0.115);
+  --on-danger: #fcfaf5;
+
+  --edge: rgba(45, 41, 34, 0.31);
+  --edge-hover: rgba(45, 41, 34, 0.56);
+  --edge-active: #2c5f5d;
+  --edge-flow: rgba(44, 95, 93, 0.52);
+
+  /* 实体纸面阴影：顶缘微亮切面 + 柔和落影 */
+  --shadow-xs: 0 1px 2px rgba(31, 29, 25, 0.07), inset 0 1px 0 var(--surface-highlight);
+  --shadow-tab: 0 1px 3px rgba(31, 29, 25, 0.09), 0 0 0 1px rgba(45, 41, 34, 0.05), inset 0 1px 0 var(--surface-highlight);
+  --shadow-chip: 0 3px 10px -2px rgba(31, 29, 25, 0.12), 0 1px 2px rgba(31, 29, 25, 0.06);
+  --shadow-label: 0 2px 6px -1px rgba(31, 29, 25, 0.07), 0 1px 2px rgba(31, 29, 25, 0.04);
+  --shadow-card: 0 1px 2px rgba(31, 29, 25, 0.05), 0 8px 22px -10px rgba(31, 29, 25, 0.095), inset 0 1px 0 var(--surface-highlight);
+  --shadow-card-hover: 0 4px 12px rgba(31, 29, 25, 0.07), 0 18px 34px -12px rgba(31, 29, 25, 0.145), inset 0 1px 0 var(--surface-highlight);
+  --shadow-card-drag: 0 12px 26px rgba(31, 29, 25, 0.12), 0 26px 46px -16px rgba(31, 29, 25, 0.18), inset 0 1px 0 var(--surface-highlight);
+  --shadow-float: 0 12px 32px -10px rgba(31, 29, 25, 0.15), 0 2px 6px rgba(31, 29, 25, 0.055), inset 0 1px 0 var(--surface-highlight);
+  --shadow-dialog: 0 26px 68px -18px rgba(31, 29, 25, 0.28), 0 4px 12px rgba(31, 29, 25, 0.08), inset 0 1px 0 var(--surface-highlight);
+
+  --backdrop: rgba(31, 29, 25, 0.24);
+  --focus-ring: 0 0 0 3px rgba(44, 95, 93, 0.2);
+  --radius-card: 12px;
+  --radius-chrome: 14px;
+  --card-border-w: 1px;
+
+  /* 6 种卡片形态专属材质（低饱和，无霓虹渐变 / 无单侧彩条） */
+  --idea-surface: #faf5e8;
+  --idea-surface-hover: #fdf9f0;
+  --idea-border: rgba(166, 122, 66, 0.24);
+  --idea-badge-ink: #866538;
+  --idea-badge-border: rgba(166, 122, 66, 0.36);
+  --question-surface: #fbf7ef;
+  --question-surface-hover: #fdfaf4;
+  --question-border: #c39a6d;
+  --question-border-strong: #ae8556;
+  --question-border-inner: rgba(195, 154, 109, 0.36);
+  --question-mark: #a7652d;
+  --question-badge-bg: rgba(166, 89, 46, 0.09);
+  --question-badge-border: rgba(166, 89, 46, 0.24);
+  --task-box-border: rgba(45, 41, 34, 0.34);
+  --task-box-bg: rgba(255, 255, 255, 0.55);
+  --task-done-ink: #625d54;
+  --task-done-strike: rgba(98, 93, 84, 0.62);
+  --on-ok: #fcfaf5;
+  --compare-seam: rgba(45, 41, 34, 0.16);
+  --shadow-card-locked: 0 1px 2px rgba(31, 29, 25, 0.05), 0 4px 12px -8px rgba(31, 29, 25, 0.075),
+    inset 0 1px 0 var(--surface-highlight);
+  /* 卡片可选颜色（主题一：宣纸） */
+  --card-pine-bg: #e9f1e7;
+  --card-pine-border: #b5cdb8;
+  --card-pine-soft: #dcebdb;
+  --card-pine-ink: #2f5b43;
+  --card-mist-bg: #e8eef4;
+  --card-mist-border: #adc2d4;
+  --card-mist-soft: #dbe6f0;
+  --card-mist-ink: #33566f;
+  --card-apricot-bg: #f6eed9;
+  --card-apricot-border: #d9c38c;
+  --card-apricot-soft: #f2e6c8;
+  --card-apricot-ink: #715820;
+  --card-plum-bg: #efe8f0;
+  --card-plum-border: #cbb8d0;
+  --card-plum-soft: #e7dce9;
+  --card-plum-ink: #5f476b;
+  --card-clay-bg: #f5e7df;
+  --card-clay-border: #d8b5a2;
+  --card-clay-soft: #f0dcd0;
+  --card-clay-ink: #7b4a32;
+  --card-slate-bg: #e9edec;
+  --card-slate-border: #b8c6c1;
+  --card-slate-soft: #dfe7e4;
+  --card-slate-ink: #3f5a53;
+}
+
+/* 现代浏览器升级为物理欠阻尼弹簧 linear() 缓动（Baseline Widely Available） */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(
+      0, 0.011 1.6%, 0.044 3.4%, 0.168 7.5%, 0.562 17.6%, 0.785 24.5%,
+      0.946 31.6%, 1.031 38.6%, 1.055 45.2%, 1.046 52.6%, 1.016 64.5%,
+      1.001 78.4%, 0.999 90.2%, 1
+    );
+    --ease-spring-soft: linear(
+      0, 0.014 2%, 0.058 4.4%, 0.205 9.6%, 0.59 20.6%, 0.808 29.2%,
+      0.942 38.4%, 1.006 49.4%, 1.018 59.8%, 1.007 74.6%, 1.001 88%, 1
+    );
+    --spring-pop: linear(
+      0, 0.09 4%, 0.3 9%, 0.62 15.5%, 0.88 22%, 1.05 29%,
+      1.12 36%, 1.11 43%, 1.06 52%, 1.01 63%, 0.99 74%,
+      1.005 85%, 1
+    );
+  }
+}
+
+/* ---------- 主题二：雾铝工作台 Aluminum Desk ---------- */
+:root[data-theme="aluminum"] {
+  color-scheme: light;
+  --bg-canvas: #edf0f4;
+  --bg-canvas-grain: radial-gradient(110% 85% at 15% 10%, rgba(255, 255, 255, 0.72), transparent 56%),
+    radial-gradient(95% 85% at 88% 90%, rgba(196, 206, 220, 0.34), transparent 62%);
+  --bg-dot: rgba(24, 36, 52, 0.13);
+  --surface-card: #ffffff;
+  --surface-card-hover: #ffffff;
+  --surface-chrome: rgba(248, 250, 252, 0.85);
+  --surface-chrome-solid: #f9fafc;
+  --surface-subtle: #e1e6ee;
+  --surface-pill: #ebeff5;
+  --surface-inset: rgba(18, 28, 44, 0.038);
+  --surface-highlight: rgba(255, 255, 255, 0.92);
+
+  --border-hair: rgba(18, 28, 44, 0.095);
+  --border-mid: rgba(18, 28, 44, 0.16);
+  --border-strong: rgba(18, 28, 44, 0.24);
+
+  --ink-1: #121925;
+  --ink-2: #485466;
+  --ink-3: #7d899b;
+
+  --accent: #2b59c3;
+  --accent-hover: #2349a3;
+  --accent-soft: rgba(43, 89, 195, 0.1);
+  --accent-soft-strong: rgba(43, 89, 195, 0.18);
+  --accent-ink: #ffffff;
+
+  --warn: #ab611b;
+  --warn-soft: rgba(171, 97, 27, 0.11);
+  --ok: #257354;
+  --ok-soft: rgba(37, 115, 84, 0.11);
+  --danger: #b23a48;
+  --danger-soft: rgba(178, 58, 72, 0.105);
+  --on-danger: #ffffff;
+
+  --edge: rgba(18, 28, 44, 0.26);
+  --edge-hover: rgba(18, 28, 44, 0.5);
+  --edge-active: #2b59c3;
+  --edge-flow: rgba(43, 89, 195, 0.5);
+
+  --shadow-xs: 0 1px 2px rgba(17, 24, 36, 0.06), inset 0 1px 0 var(--surface-highlight);
+  --shadow-tab: 0 1px 3px rgba(17, 24, 36, 0.08), 0 0 0 1px rgba(18, 28, 44, 0.05), inset 0 1px 0 var(--surface-highlight);
+  --shadow-chip: 0 3px 10px -2px rgba(17, 24, 36, 0.11), 0 1px 2px rgba(17, 24, 36, 0.05);
+  --shadow-label: 0 2px 6px -1px rgba(17, 24, 36, 0.06), 0 1px 2px rgba(17, 24, 36, 0.04);
+  --shadow-card: 0 1px 2px rgba(17, 24, 36, 0.05), 0 7px 20px -8px rgba(17, 24, 36, 0.085), inset 0 1px 0 var(--surface-highlight);
+  --shadow-card-hover: 0 4px 12px rgba(17, 24, 36, 0.08), 0 16px 32px -10px rgba(17, 24, 36, 0.14), inset 0 1px 0 var(--surface-highlight);
+  --shadow-card-drag: 0 14px 28px rgba(17, 24, 36, 0.12), 0 26px 46px -16px rgba(17, 24, 36, 0.19), inset 0 1px 0 var(--surface-highlight);
+  --shadow-float: 0 12px 34px -10px rgba(17, 24, 36, 0.15), 0 2px 6px rgba(17, 24, 36, 0.055), inset 0 1px 0 var(--surface-highlight);
+  --shadow-dialog: 0 26px 66px -16px rgba(17, 24, 36, 0.28), 0 4px 12px rgba(17, 24, 36, 0.08), inset 0 1px 0 var(--surface-highlight);
+
+  --backdrop: rgba(17, 24, 36, 0.22);
+  --focus-ring: 0 0 0 3px rgba(43, 89, 195, 0.2);
+  --radius-card: 15px;
+  --radius-chrome: 15px;
+  --card-border-w: 1px;
+
+  /* 6 种卡片形态专属材质（雾铝主题下仍保持克制的暖纸 / 琥珀对比） */
+  --idea-surface: #fbf8f1;
+  --idea-surface-hover: #fffdf7;
+  --idea-border: rgba(160, 130, 80, 0.22);
+  --idea-badge-ink: #7c673f;
+  --idea-badge-border: rgba(160, 130, 80, 0.34);
+  --question-surface: #fcfaf5;
+  --question-surface-hover: #fffdf9;
+  --question-border: #c39a6c;
+  --question-border-strong: #ad8354;
+  --question-border-inner: rgba(195, 154, 108, 0.34);
+  --question-mark: #a85f1c;
+  --question-badge-bg: rgba(171, 97, 27, 0.09);
+  --question-badge-border: rgba(171, 97, 27, 0.24);
+  --task-box-border: rgba(18, 28, 44, 0.3);
+  --task-box-bg: rgba(255, 255, 255, 0.72);
+  --task-done-ink: #5c626b;
+  --task-done-strike: rgba(92, 98, 107, 0.6);
+  --on-ok: #ffffff;
+  --compare-seam: rgba(18, 28, 44, 0.15);
+  --shadow-card-locked: 0 1px 2px rgba(17, 24, 36, 0.05), 0 4px 12px -8px rgba(17, 24, 36, 0.07),
+    inset 0 1px 0 var(--surface-highlight);
+  /* 卡片可选颜色（主题二：雾铝） */
+  --card-pine-bg: #e6f0ea;
+  --card-pine-border: #a8c6b3;
+  --card-pine-soft: #d6e8dd;
+  --card-pine-ink: #255c42;
+  --card-mist-bg: #e5edf7;
+  --card-mist-border: #a6bfdc;
+  --card-mist-soft: #d7e4f3;
+  --card-mist-ink: #274f7d;
+  --card-apricot-bg: #f7efdc;
+  --card-apricot-border: #dbc58f;
+  --card-apricot-soft: #f1e4c3;
+  --card-apricot-ink: #6f5720;
+  --card-plum-bg: #eee8f4;
+  --card-plum-border: #c6b5da;
+  --card-plum-soft: #e4d9f0;
+  --card-plum-ink: #574272;
+  --card-clay-bg: #f6e8e6;
+  --card-clay-border: #d8b0aa;
+  --card-clay-soft: #f0d9d5;
+  --card-clay-ink: #7a443e;
+  --card-slate-bg: #e8edf1;
+  --card-slate-border: #b3c1cd;
+  --card-slate-soft: #dae4eb;
+  --card-slate-ink: #3c5668;
+}
+
+/* ---------- 主题三：暗岩夜灯 Nocturne Slate ---------- */
+:root[data-theme="nocturne"] {
+  color-scheme: dark;
+  --bg-canvas: #16181c;
+  --bg-canvas-grain: radial-gradient(95% 75% at 22% 12%, rgba(199, 154, 91, 0.055), transparent 60%),
+    radial-gradient(90% 80% at 84% 88%, rgba(10, 12, 16, 0.55), transparent 65%);
+  --bg-dot: rgba(235, 231, 222, 0.095);
+  --surface-card: #1f2228;
+  --surface-card-hover: #252930;
+  --surface-chrome: rgba(27, 30, 36, 0.86);
+  --surface-chrome-solid: #1c1f25;
+  --surface-subtle: #292d35;
+  --surface-pill: #262a32;
+  --surface-inset: rgba(255, 255, 255, 0.038);
+  --surface-highlight: rgba(255, 252, 244, 0.055);
+
+  --border-hair: rgba(255, 252, 244, 0.085);
+  --border-mid: rgba(255, 252, 244, 0.145);
+  --border-strong: rgba(255, 252, 244, 0.22);
+
+  --ink-1: #ece9e2;
+  --ink-2: #a8abb2;
+  --ink-3: #767b86;
+
+  --accent: #c99c5d;
+  --accent-hover: #d5ab6f;
+  --accent-soft: rgba(201, 156, 93, 0.16);
+  --accent-soft-strong: rgba(201, 156, 93, 0.25);
+  --accent-ink: #16181c;
+
+  --warn: #cf8461;
+  --warn-soft: rgba(207, 132, 97, 0.15);
+  --ok: #6ea887;
+  --ok-soft: rgba(110, 168, 135, 0.15);
+  --danger: #dd7b6c;
+  --danger-soft: rgba(221, 123, 108, 0.16);
+  --on-danger: #1a1210;
+
+  --edge: rgba(236, 233, 226, 0.26);
+  --edge-hover: rgba(236, 233, 226, 0.52);
+  --edge-active: #c99c5d;
+  --edge-flow: rgba(201, 156, 93, 0.62);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 1px 0 var(--surface-highlight);
+  --shadow-tab: 0 2px 5px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 252, 244, 0.06), inset 0 1px 0 var(--surface-highlight);
+  --shadow-chip: 0 4px 12px rgba(0, 0, 0, 0.44), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-label: 0 2px 6px rgba(0, 0, 0, 0.34);
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.34), 0 12px 28px -10px rgba(0, 0, 0, 0.56), inset 0 1px 0 var(--surface-highlight);
+  --shadow-card-hover: 0 8px 20px rgba(0, 0, 0, 0.44), 0 22px 40px -12px rgba(0, 0, 0, 0.66), inset 0 1px 0 var(--surface-highlight);
+  --shadow-card-drag: 0 16px 32px rgba(0, 0, 0, 0.56), 0 28px 52px -14px rgba(0, 0, 0, 0.72), inset 0 1px 0 var(--surface-highlight);
+  --shadow-float: 0 16px 40px -8px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 var(--surface-highlight);
+  --shadow-dialog: 0 28px 72px -16px rgba(0, 0, 0, 0.72), 0 4px 14px rgba(0, 0, 0, 0.46), inset 0 1px 0 var(--surface-highlight);
+
+  --backdrop: rgba(8, 10, 14, 0.58);
+  --focus-ring: 0 0 0 3px rgba(201, 156, 93, 0.26);
+  --radius-card: 12px;
+  --radius-chrome: 14px;
+  --card-border-w: 1px;
+
+  /* 6 种卡片形态专属材质（夜灯主题：暖炭纸笺 / 暗琥珀双线，低饱和不刺眼） */
+  --idea-surface: #24221f;
+  --idea-surface-hover: #292622;
+  --idea-border: rgba(201, 156, 93, 0.2);
+  --idea-badge-ink: #caa878;
+  --idea-badge-border: rgba(201, 156, 93, 0.32);
+  --question-surface: #222120;
+  --question-surface-hover: #262422;
+  --question-border: #8e6c4d;
+  --question-border-strong: #a7805d;
+  --question-border-inner: rgba(207, 132, 97, 0.3);
+  --question-mark: #cf8461;
+  --question-badge-bg: rgba(207, 132, 97, 0.14);
+  --question-badge-border: rgba(207, 132, 97, 0.28);
+  --task-box-border: rgba(236, 233, 226, 0.34);
+  --task-box-bg: rgba(255, 255, 255, 0.04);
+  --task-done-ink: #b4b1aa;
+  --task-done-strike: rgba(180, 177, 170, 0.6);
+  --on-ok: #141a16;
+  --compare-seam: rgba(255, 252, 244, 0.13);
+  --shadow-card-locked: 0 1px 3px rgba(0, 0, 0, 0.3), 0 6px 14px -8px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 var(--surface-highlight);
+  /* 卡片可选颜色（主题三：夜灯） */
+  --card-pine-bg: #1f2d28;
+  --card-pine-border: #3d6a55;
+  --card-pine-soft: #263a31;
+  --card-pine-ink: #a9d3ba;
+  --card-mist-bg: #1f2935;
+  --card-mist-border: #3c5a7a;
+  --card-mist-soft: #253447;
+  --card-mist-ink: #a9c4e2;
+  --card-apricot-bg: #2d281c;
+  --card-apricot-border: #6d5a30;
+  --card-apricot-soft: #3a321f;
+  --card-apricot-ink: #e0c98d;
+  --card-plum-bg: #292334;
+  --card-plum-border: #5d4c75;
+  --card-plum-soft: #342c44;
+  --card-plum-ink: #cdb8e0;
+  --card-clay-bg: #2e2220;
+  --card-clay-border: #74483f;
+  --card-clay-soft: #3b2a26;
+  --card-clay-ink: #e3b5a6;
+  --card-slate-bg: #212a2d;
+  --card-slate-border: #456069;
+  --card-slate-soft: #2a363a;
+  --card-slate-ink: #a9c7cd;
+}

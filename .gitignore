@@ -1,0 +1,16 @@
+# 依赖
+node_modules/
+web/node_modules/
+
+# 构建产物（可由 npm run build:web 生成）
+web/dist/
+
+# 运行时数据与个人画板
+boards/
+.backup/
+.tmp/
+
+# 系统与编辑器文件
+.DS_Store
+*.log
+*.pid

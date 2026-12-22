@@ -1,0 +1,19 @@
+{
+  "name": "arch-canvas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "架构协同画板：极简 .arch.md 语义 + 独立 .layout.json 坐标 + 本地零依赖 Node HTTP/SSE 热同步服务",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "dev": "node server/index.mjs",
+    "test": "node server/test-core.mjs && node web/test-cardTypes.mjs",
+    "test:core": "node server/test-core.mjs",
+    "test:web": "node web/test-cardTypes.mjs",
+    "dev:web": "npm --prefix web run dev",
+    "build:web": "npm --prefix web run build"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
