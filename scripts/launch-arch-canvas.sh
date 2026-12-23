@@ -5,9 +5,85 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DEFAULT_PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-DEFAULT_NODE_BIN="$(command -v node 2>/dev/null || echo /usr/local/bin/node)"
+
+is_node_v18_plus() {
+  local bin="$1"
+  [ -n "$bin" ] && [ -x "$bin" ] || return 1
+  local major=""
+  major="$("$bin" -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+  case "$major" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -ge 18 ]
+}
+
+find_node_bin() {
+  local fallback_old=""
+  local candidate=""
+  check_candidate() {
+    local bin="$1"
+    [ -n "$bin" ] && [ -x "$bin" ] || return 1
+    if is_node_v18_plus "$bin"; then
+      echo "$bin"
+      return 0
+    fi
+    if [ -z "$fallback_old" ]; then
+      fallback_old="$bin"
+    fi
+    return 1
+  }
+
+  if [ -n "${ARCH_CANVAS_NODE_BIN:-}" ]; then
+    if check_candidate "${ARCH_CANVAS_NODE_BIN}"; then
+      return 0
+    fi
+  fi
+
+  local found=""
+  found="$(command -v node 2>/dev/null || true)"
+  if check_candidate "$found"; then
+    return 0
+  fi
+
+  for candidate in \
+    /opt/homebrew/bin/node \
+    /usr/local/bin/node \
+    "$HOME/.local/bin/node" \
+    "$HOME/.volta/bin/node" \
+    "$HOME/.asdf/shims/node" \
+    "$HOME/.nodenv/shims/node"
+  do
+    if check_candidate "$candidate"; then
+      return 0
+    fi
+  done
+
+  if [ -d "$HOME/.nvm/versions/node" ]; then
+    while IFS= read -r candidate; do
+      if check_candidate "$candidate"; then
+        return 0
+      fi
+    done < <(/bin/ls -1d "$HOME/.nvm/versions/node"/*/bin/node 2>/dev/null | /usr/bin/sort -Vr || true)
+  fi
+
+  if [ -n "$fallback_old" ]; then
+    echo "OLD:$fallback_old"
+  fi
+  return 1
+}
+
+OLD_NODE_FOUND=""
 PROJECT_DIR="${ARCH_CANVAS_PROJECT_DIR:-$DEFAULT_PROJECT_DIR}"
-NODE_BIN="${ARCH_CANVAS_NODE_BIN:-$DEFAULT_NODE_BIN}"
+NODE_SCAN="$(find_node_bin || true)"
+case "$NODE_SCAN" in
+  OLD:*)
+    NODE_BIN=""
+    OLD_NODE_FOUND="${NODE_SCAN#OLD:}"
+    ;;
+  *)
+    NODE_BIN="$NODE_SCAN"
+    ;;
+esac
 PORT_PRIMARY="${ARCH_CANVAS_PORT_PRIMARY:-4173}"
 PORT_FALLBACK="${ARCH_CANVAS_PORT_FALLBACK:-4178}"
 LOG_DIR="${ARCH_CANVAS_LOG_DIR:-$PROJECT_DIR/.tmp}"
@@ -130,8 +206,13 @@ if [ -z "$TARGET_PORT" ]; then
 fi
 
 if ! is_healthy "$TARGET_PORT"; then
-  if [ ! -x "$NODE_BIN" ]; then
-    echo "找不到 Node：$NODE_BIN" >&2
+  if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+    if [ -n "$OLD_NODE_FOUND" ]; then
+      OLD_VER="$("$OLD_NODE_FOUND" -v 2>/dev/null || echo '未知版本')"
+      echo "找到的 Node.js 版本过低（${OLD_NODE_FOUND}，${OLD_VER}），需要 Node.js >= 18。请升级 Node.js 或通过环境变量 ARCH_CANVAS_NODE_BIN 指定新版 node。" >&2
+    else
+      echo "找不到 Node.js >= 18，请先安装 Node.js >= 18，或通过环境变量 ARCH_CANVAS_NODE_BIN 指定 node 路径。" >&2
+    fi
     exit 1
   fi
   if [ ! -f "$PROJECT_DIR/web/dist/index.html" ]; then
