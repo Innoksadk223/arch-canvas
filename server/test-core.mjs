@@ -20,6 +20,7 @@ import {
   serializeArchMd,
   normalizeNodes,
   normalizeLayout,
+  pruneLayoutToNodes,
   containsLayoutData,
 } from '../shared/dsl.mjs';
 import { createApp, PROJECT_ROOT } from './index.mjs';
@@ -826,6 +827,29 @@ x -> y : 重复应被忽略
     assert.deepEqual(normalizeLayout({ viewport: { x: 1, y: 2, zoom: 0.5 } }).viewport, { x: 1, y: 2, zoom: 0.5 });
   });
 
+  await test('layout 规范化：edgeBends 可选字段（无弯折不带 key，非法条目被丢弃）', () => {
+    const empty = normalizeLayout({ positions: {}, viewport: null });
+    assert.equal('edgeBends' in empty, false, '无弯折时不应出现 edgeBends key');
+    const norm = normalizeLayout({
+      edgeBends: {
+        'n1->n2': { dx: '30.126', dy: -12 },
+        'n1->n2-zero': { dx: 0.1, dy: 0.1 },
+        bad: { dx: 1, dy: 1 },
+        'n2->n2': { dx: 1, dy: 1 },
+        'n1->n2->n3': { dx: 1, dy: 1 },
+        'n3->n4': { dx: 'NaN', dy: 5 },
+      },
+    });
+    assert.deepEqual(norm.edgeBends, { 'n1->n2': { dx: 30.13, dy: -12 } });
+    const pruned = pruneLayoutToNodes(
+      { positions: { n1: { x: 0, y: 0 } }, edgeBends: { 'n1->n2': { dx: 10, dy: 0 }, 'n2->n3': { dx: 5, dy: 5 } } },
+      [{ id: 'n1' }],
+      [{ id: 'n2->n3', source: 'n2', target: 'n3' }],
+    );
+    assert.deepEqual(pruned.edgeBends, { 'n2->n3': { dx: 5, dy: 5 } });
+    assert.equal('edgeBends' in pruneLayoutToNodes({ edgeBends: { 'n1->n2': { dx: 5, dy: 0 } } }, [], []), false);
+  });
+
   // ======================= 3. 预置示例 =======================
   section('3. 预置中文示例方案（含分叉与汇合、独立布局缓存）');
 
@@ -1153,6 +1177,45 @@ n1 -> n9 : 新连线
     assert.deepEqual(Object.keys(b.layout.positions), ['n1']);
     assert.equal(b.archMd, raw);
     board1 = b;
+  });
+
+  await test('PUT 连线弯折 edgeBends：整表覆盖、清理失效边、仅存视口时保留、null 清空，落盘一致', async () => {
+    const before = (await api('GET', `/api/boards/${boardId}`)).json;
+    assert.equal('edgeBends' in before.layout, false, '未设弯折时布局不含 edgeBends');
+    const res = await api('PUT', `/api/boards/${boardId}`, {
+      layout: {
+        edgeBends: {
+          'n1->n9': { dx: 44.567, dy: -18 },
+          'n1->ghost': { dx: 10, dy: 10 },
+          'n9->n1': { dx: 10, dy: 10 },
+        },
+      },
+      clientId: 'cli-1',
+    });
+    assert.equal(res.status, 200);
+    const b = res.json;
+    assert.deepEqual(b.layout.edgeBends, { 'n1->n9': { dx: 44.57, dy: -18 } });
+    assert.deepEqual(b.layout.positions, before.layout.positions);
+    assert.notEqual(b.revision, before.revision, '弯折变化应产生新 revision');
+    const disk = JSON.parse(await fsp.readFile(path.join(BOARDS_DIR, '.layout', `${boardId}.layout.json`), 'utf8'));
+    assert.deepEqual(disk.edgeBends, { 'n1->n9': { dx: 44.57, dy: -18 } });
+
+    const vpRes = await api('PUT', `/api/boards/${boardId}`, { layout: { viewport: { x: 1, y: 2, zoom: 0.9 } } });
+    assert.equal(vpRes.status, 200);
+    assert.deepEqual(vpRes.json.layout.edgeBends, { 'n1->n9': { dx: 44.57, dy: -18 } }, '仅存视口时保留弯折');
+
+    const clearRes = await api('PUT', `/api/boards/${boardId}`, { layout: { edgeBends: null } });
+    assert.equal(clearRes.status, 200);
+    assert.equal('edgeBends' in clearRes.json.layout, false, 'null 清空后布局不再含 edgeBends');
+    const diskAfter = JSON.parse(await fsp.readFile(path.join(BOARDS_DIR, '.layout', `${boardId}.layout.json`), 'utf8'));
+    assert.equal('edgeBends' in diskAfter, false);
+
+    // 留一条弯折给后续「复制方案」用例：复制必须带走 edgeBends
+    const again = await api('PUT', `/api/boards/${boardId}`, {
+      layout: { edgeBends: { 'n1->n9': { dx: 12, dy: 6 } } },
+    });
+    assert.deepEqual(again.json.layout.edgeBends, { 'n1->n9': { dx: 12, dy: 6 } });
+    board1 = again.json;
   });
 
   await test('PUT 校验：不存在的方案 404；非法 JSON 400；GET 仍正常', async () => {

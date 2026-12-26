@@ -12,6 +12,7 @@ import { serializeDoc, parseArchMd } from '../utils/archDsl.js';
 import { estimateTokens } from '../utils/tokens.js';
 import { FIT_PADDING } from '../utils/viewport.js';
 import { copyText } from '../utils/dom.js';
+import { normalizeBend } from '../utils/edgeGeometry.js';
 import {
   NODE_W,
   DEFAULT_DIR,
@@ -19,7 +20,9 @@ import {
   clonePositions,
   cloneNodes,
   cloneEdges,
+  cloneEdgeBends,
   prunePositions,
+  pruneEdgeBends,
   findNextNodeId,
   createNode,
   sameNodeContent,
@@ -116,6 +119,7 @@ export function useBoardStore() {
   const [currentId, setCurrentId] = useState(null);
   const [doc, setDoc] = useState(EMPTY_DOC);
   const [positions, setPositions] = useState({});
+  const [edgeBends, setEdgeBends] = useState({});
   const [selection, setSelection] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState('inspect');
@@ -146,6 +150,7 @@ export function useBoardStore() {
   const liveRef = useRef({
     doc: EMPTY_DOC,
     positions: {},
+    edgeBends: {},
     selection: null,
     boards: [],
     currentId: null,
@@ -180,6 +185,8 @@ export function useBoardStore() {
   const sourceDirtyRef = useRef(false);
   const dragBaselineRef = useRef(null);
   const draggingRef = useRef(false);
+  const bendBaselineRef = useRef(null);
+  const bendingRef = useRef(false);
   const helloSeenRef = useRef(false);
   const lastSavedViewportRef = useRef(null);
   const boardsRefreshTimerRef = useRef(null);
@@ -215,6 +222,7 @@ export function useBoardStore() {
     ...liveRef.current,
     doc,
     positions,
+    edgeBends,
     selection,
     boards,
     currentId,
@@ -297,6 +305,7 @@ export function useBoardStore() {
     liveRef.current = { ...liveRef.current, ...patch };
     if ('doc' in patch) setDoc(patch.doc);
     if ('positions' in patch) setPositions(patch.positions);
+    if ('edgeBends' in patch) setEdgeBends(patch.edgeBends);
     if ('selection' in patch) setSelection(patch.selection);
     if ('boards' in patch) setBoards(patch.boards);
     if ('currentId' in patch) setCurrentId(patch.currentId);
@@ -330,6 +339,7 @@ export function useBoardStore() {
       nodes: cloneNodes(lr.doc.nodes),
       edges: cloneEdges(lr.doc.edges),
       positions: prunePositions(lr.positions, lr.doc.nodes),
+      edgeBends: pruneEdgeBends(lr.edgeBends, lr.doc.edges),
     };
   }
 
@@ -360,10 +370,18 @@ export function useBoardStore() {
       edges: cloneEdges(snap.edges),
     };
     const nextPositions = prunePositions(clonePositions(snap.positions), nextDoc.nodes);
+    const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(snap.edgeBends), nextDoc.edges);
     let nextSel = lr.selection;
     if (nextSel?.type === 'node' && !nextDoc.nodes.some((n) => n.id === nextSel.id)) nextSel = null;
     if (nextSel?.type === 'edge' && !nextDoc.edges.some((e) => e.id === nextSel.id)) nextSel = null;
-    syncState({ doc: nextDoc, positions: nextPositions, selection: nextSel, editingEdgeId: null, sourceDraft: null });
+    syncState({
+      doc: nextDoc,
+      positions: nextPositions,
+      edgeBends: nextEdgeBends,
+      selection: nextSel,
+      editingEdgeId: null,
+      sourceDraft: null,
+    });
     scheduleSave({ semantic: true, delay: 80 });
   }
 
@@ -441,6 +459,7 @@ export function useBoardStore() {
         nodes: cloneNodes(board.nodes),
         edges: cloneEdges(board.edges),
         positions: clonePositions(board.layout?.positions || sent.positions),
+        edgeBends: pruneEdgeBends(board.layout?.edgeBends || sent.edgeBends || {}, board.edges),
       };
     } else if (kind === 'positions') {
       confirmedRef.current = {
@@ -450,6 +469,7 @@ export function useBoardStore() {
         nodes: cloneNodes(board.nodes),
         edges: cloneEdges(board.edges),
         positions: clonePositions(board.layout?.positions || sent.positions),
+        edgeBends: pruneEdgeBends(board.layout?.edgeBends || sent.edgeBends || {}, board.edges),
       };
     } else if (kind === 'viewport') {
       lastSavedViewportRef.current = sent.viewport;
@@ -497,6 +517,7 @@ export function useBoardStore() {
           edges: cloneEdges(conf.edges),
         };
         const nextPositions = prunePositions(clonePositions(conf.positions), nextDoc.nodes);
+        const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(conf.edgeBends), nextDoc.edges);
         let nextSel = lr.selection;
         if (nextSel?.type === 'node' && !nextDoc.nodes.some((n) => n.id === nextSel.id)) nextSel = null;
         if (nextSel?.type === 'edge' && !nextDoc.edges.some((e) => e.id === nextSel.id)) nextSel = null;
@@ -506,6 +527,7 @@ export function useBoardStore() {
         syncState({
           doc: nextDoc,
           positions: nextPositions,
+          edgeBends: nextEdgeBends,
           selection: nextSel,
           boards: nextBoards,
           editingEdgeId: null,
@@ -539,7 +561,12 @@ export function useBoardStore() {
             nextPositions[n.id] = { x: Math.round(localPos.x), y: Math.round(localPos.y) };
           }
         }
-        syncState({ positions: nextPositions, saving: continueSemantic ? 'saving' : 'error' });
+        const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(conf.edgeBends), lr.doc.edges);
+        syncState({
+          positions: nextPositions,
+          edgeBends: nextEdgeBends,
+          saving: continueSemantic ? 'saving' : 'error',
+        });
         if (continueSemantic) {
           pushToast('warning', `坐标保存失败，已恢复上次位置；后续新增修改将继续保存：${message}`, 4600);
         } else {
@@ -591,6 +618,7 @@ export function useBoardStore() {
             nodes: cloneNodes(lr.doc.nodes),
             edges: cloneEdges(lr.doc.edges),
             positions: prunePositions(lr.positions, lr.doc.nodes),
+            edgeBends: pruneEdgeBends(lr.edgeBends, lr.doc.edges),
           };
           syncState({ saving: 'saving' });
           try {
@@ -599,7 +627,7 @@ export function useBoardStore() {
               desc: sent.desc,
               nodes: sent.nodes,
               edges: sent.edges,
-              layout: { positions: sent.positions },
+              layout: { positions: sent.positions, edgeBends: sent.edgeBends },
               clientId: clientIdRef.current,
             });
             onSaveSuccess('semantic', sent, board);
@@ -613,11 +641,15 @@ export function useBoardStore() {
         } else if (s.positions) {
           s.positions = false;
           const lr2 = liveRef.current;
-          const sent = { boardId, positions: prunePositions(lr2.positions, lr2.doc.nodes) };
+          const sent = {
+            boardId,
+            positions: prunePositions(lr2.positions, lr2.doc.nodes),
+            edgeBends: pruneEdgeBends(lr2.edgeBends, lr2.doc.edges),
+          };
           syncState({ saving: 'saving' });
           try {
             const board = await apiUpdateBoard(boardId, {
-              layout: { positions: sent.positions },
+              layout: { positions: sent.positions, edgeBends: sent.edgeBends },
               clientId: clientIdRef.current,
             });
             onSaveSuccess('positions', sent, board);
@@ -779,6 +811,7 @@ export function useBoardStore() {
     if (s.running || s.timer || s.semantic || s.positions || s.viewport) return true;
     if (savingRef.current === 'saving') return true;
     if (draggingRef.current) return true;
+    if (bendingRef.current) return true;
     if (inlineEditingRef.current > 0) return true;
     const lr = liveRef.current;
     if (lr.editingEdgeId) return true;
@@ -859,9 +892,11 @@ export function useBoardStore() {
           }
         : b,
     );
+    const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
     syncState({
       doc: nextDoc,
       positions: nextPositions,
+      edgeBends: nextEdgeBends,
       selection: nextSel,
       editingEdgeId: null,
       sourceDraft: null,
@@ -875,6 +910,7 @@ export function useBoardStore() {
       nodes: cloneNodes(board.nodes),
       edges: cloneEdges(board.edges),
       positions: clonePositions(nextPositions),
+      edgeBends: cloneEdgeBends(nextEdgeBends),
     };
     if (aliveRef.current) setLastSyncedAt(Date.now());
     resetHistory();
@@ -1118,6 +1154,7 @@ export function useBoardStore() {
     syncState({
       doc: { ...EMPTY_DOC },
       positions: {},
+      edgeBends: {},
       selection: null,
       editingEdgeId: null,
       sourceDraft: null,
@@ -1156,6 +1193,7 @@ export function useBoardStore() {
         updatedAt: board.updatedAt || '',
         archMd: board.archMd || '',
       };
+      const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
       confirmedRef.current = {
         boardId: board.id,
         title: nextDoc.title,
@@ -1163,11 +1201,13 @@ export function useBoardStore() {
         nodes: cloneNodes(nextDoc.nodes),
         edges: cloneEdges(nextDoc.edges),
         positions: clonePositions(nextPositions),
+        edgeBends: cloneEdgeBends(nextEdgeBends),
       };
       setPendingExternal(null);
       syncState({
         doc: nextDoc,
         positions: nextPositions,
+        edgeBends: nextEdgeBends,
         selection: null,
         editingEdgeId: null,
         sourceDraft: null,
@@ -1190,6 +1230,8 @@ export function useBoardStore() {
       writeStorage(STORAGE_KEYS.board, board.id);
       draggingRef.current = false;
       dragBaselineRef.current = null;
+      bendingRef.current = false;
+      bendBaselineRef.current = null;
       setLoadError(null);
       setLoadingBoard(false);
       setLastSyncedAt(Date.now());
@@ -2007,6 +2049,7 @@ export function useBoardStore() {
     const patch = {
       doc: { ...lr.doc, nodes: nextNodes, edges: nextEdges },
       positions: nextPositions,
+      edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
       editingEdgeId: null,
     };
     if (wasSelected) {
@@ -2050,6 +2093,7 @@ export function useBoardStore() {
       const nextEdges = lr.doc.edges.filter((e) => e.id !== sel.id);
       syncState({
         doc: { ...lr.doc, edges: nextEdges },
+        edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
         selection: null,
         editingEdgeId: null,
       });
@@ -2136,6 +2180,73 @@ export function useBoardStore() {
     }
     lastSavedViewportRef.current = v;
     scheduleSave({ viewport: v, delay: 700 });
+  }
+
+  // ---------- 连线手动弯折（拖线身掰弯）：拖动中只预览，松手才入撤销栈并落盘 ----------
+  function beginEdgeBend(edgeId) {
+    if (!liveRef.current.doc.edges.some((e) => e.id === edgeId)) return false;
+    bendingRef.current = true;
+    bendBaselineRef.current = snapshotNow();
+    return true;
+  }
+
+  function previewEdgeBend(edgeId, bend) {
+    const lr = liveRef.current;
+    if (!lr.doc.edges.some((e) => e.id === edgeId)) return false;
+    const nb = normalizeBend(bend);
+    const cur = lr.edgeBends ? lr.edgeBends[edgeId] : null;
+    if (!nb && !cur) return false;
+    if (nb && cur && Math.abs(cur.dx - nb.dx) < 0.01 && Math.abs(cur.dy - nb.dy) < 0.01) return false;
+    const next = { ...lr.edgeBends };
+    if (nb) next[edgeId] = nb;
+    else delete next[edgeId];
+    syncState({ edgeBends: next });
+    return true;
+  }
+
+  function endEdgeBend() {
+    bendingRef.current = false;
+    const base = bendBaselineRef.current;
+    bendBaselineRef.current = null;
+    if (!base) {
+      setTimeout(() => maybeApplyPendingExternal(), 0);
+      return false;
+    }
+    const lr = liveRef.current;
+    const now = pruneEdgeBends(lr.edgeBends, lr.doc.edges);
+    if (JSON.stringify(base.edgeBends || {}) === JSON.stringify(now)) {
+      setTimeout(() => maybeApplyPendingExternal(), 0);
+      return false;
+    }
+    pushPast(base);
+    scheduleSave({ positions: true, delay: 80 });
+    setTimeout(() => maybeApplyPendingExternal(), 0);
+    return true;
+  }
+
+  function cancelEdgeBend() {
+    bendingRef.current = false;
+    const base = bendBaselineRef.current;
+    bendBaselineRef.current = null;
+    if (!base) return false;
+    const lr = liveRef.current;
+    const next = pruneEdgeBends(base.edgeBends || {}, lr.doc.edges);
+    if (JSON.stringify(next) !== JSON.stringify(pruneEdgeBends(lr.edgeBends, lr.doc.edges))) {
+      syncState({ edgeBends: next });
+    }
+    setTimeout(() => maybeApplyPendingExternal(), 0);
+    return true;
+  }
+
+  function resetEdgeBend(edgeId) {
+    const lr = liveRef.current;
+    if (!lr.doc.id || !lr.edgeBends || !lr.edgeBends[edgeId]) return false;
+    pushPast(snapshotNow());
+    const next = { ...lr.edgeBends };
+    delete next[edgeId];
+    syncState({ edgeBends: next });
+    scheduleSave({ positions: true, delay: 80 });
+    return true;
   }
 
   function requestFit(options) {
@@ -2273,9 +2384,11 @@ export function useBoardStore() {
       const latestDraft = prev.sourceDraft;
       const nextLiveMd = serializeDoc(nextDoc);
       const keepNewDraft = latestDraft !== null && latestDraft !== raw && latestDraft !== nextLiveMd;
+      const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
       syncState({
         doc: nextDoc,
         positions: nextPositions,
+        edgeBends: nextEdgeBends,
         selection: nextSel,
         editingEdgeId: null,
         sourceDraft: keepNewDraft ? latestDraft : null,
@@ -2289,6 +2402,7 @@ export function useBoardStore() {
         nodes: cloneNodes(board.nodes),
         edges: cloneEdges(board.edges),
         positions: clonePositions(nextPositions),
+        edgeBends: cloneEdgeBends(nextEdgeBends),
       };
       setLastSyncedAt(Date.now());
       if (filled) scheduleSave({ positions: true, delay: 500 });
@@ -2382,6 +2496,7 @@ export function useBoardStore() {
     currentId,
     doc,
     positions,
+    edgeBends,
     loadingBoard,
     loadError,
     shutdownState,
@@ -2476,6 +2591,11 @@ export function useBoardStore() {
     startEdgeEdit,
     stopEdgeEdit,
     commitEdgeLabel,
+    beginEdgeBend,
+    previewEdgeBend,
+    endEdgeBend,
+    cancelEdgeBend,
+    resetEdgeBend,
     mutateDoc,
     // 图操作
     addBoardNode,

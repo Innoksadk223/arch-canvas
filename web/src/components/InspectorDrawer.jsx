@@ -261,6 +261,8 @@ export default function InspectorDrawer({ store }) {
     updateBoardTitle,
     updateBoardDesc,
     updateEdgeLabel,
+    edgeBends,
+    resetEdgeBend,
     deleteSelection,
     addSerialChild,
     addSibling,
@@ -1033,6 +1035,20 @@ export default function InspectorDrawer({ store }) {
                 />
                 <span className="insp-hint">也可以直接在画布上点击连线，在浮层里修改标签。</span>
               </label>
+              {edgeBends && edgeBends[selectedEdge.id] ? (
+                <div className="insp-field">
+                  <span className="insp-label">走线</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small insp-reset-bend"
+                    title="清除这条连线的手动弯折，恢复默认曲线（也可以直接双击连线）"
+                    onClick={() => resetEdgeBend(selectedEdge.id)}
+                  >
+                    <span>重置走线</span>
+                  </button>
+                  <span className="insp-hint">这条连线已手动掰弯；点「重置走线」或直接双击连线可恢复默认曲线。</span>
+                </div>
+              ) : null}
               <div className="insp-actions">
                 <button type="button" className="btn btn-danger-ghost btn-small" onClick={() => deleteSelection()}>
                   <TrashIcon size={13} />

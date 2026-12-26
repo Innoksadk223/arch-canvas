@@ -219,6 +219,24 @@ kbd {
   stroke-width: 2.2;
 }
 
+/* 线身抓取带：按住线身拖动可掰弯走线（两端仍锚在原节点手柄）；未拖动时点击照常进入标签编辑 */
+.arch-edge-handle {
+  pointer-events: stroke;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+.arch-edge-handle.is-bending {
+  cursor: grabbing;
+}
+
+.react-flow__edge:has(.arch-edge-handle.is-bending) .react-flow__edge-path.arch-edge-path {
+  stroke: var(--edge-active);
+  stroke-width: 2.4;
+}
+
 /* 关系标签避让后的细引导线（标示胶囊归属的连线中点，不阻挡鼠标） */
 .arch-edge-leader {
   pointer-events: none;

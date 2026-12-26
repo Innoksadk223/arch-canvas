@@ -58,6 +58,31 @@ export function cloneEdges(edges) {
   }));
 }
 
+/** 复制连线弯折表（只保留有限数值的 dx/dy，两位小数） */
+export function cloneEdgeBends(bends) {
+  const out = {};
+  if (!bends || typeof bends !== 'object') return out;
+  for (const [id, b] of Object.entries(bends)) {
+    if (!b || typeof b !== 'object') continue;
+    const dx = Number(b.dx);
+    const dy = Number(b.dy);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+    out[id] = { dx: Math.round(dx * 100) / 100, dy: Math.round(dy * 100) / 100 };
+  }
+  return out;
+}
+
+/** 仅保留仍存在的连线对应的弯折（去除已删除连线的僵尸弯折） */
+export function pruneEdgeBends(bends, edges) {
+  const src = cloneEdgeBends(bends);
+  const ids = new Set((edges || []).map((e) => e.id));
+  const out = {};
+  for (const [id, b] of Object.entries(src)) {
+    if (ids.has(id)) out[id] = b;
+  }
+  return out;
+}
+
 /** 仅保留仍存在的节点坐标（去除已删除节点的僵尸坐标） */
 export function prunePositions(positions, nodes) {
   const out = {};

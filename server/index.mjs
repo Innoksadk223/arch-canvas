@@ -66,7 +66,12 @@ function oneLine(value) {
 
 function computeRevision(archMd, layout) {
   const norm = normalizeLayout(layout);
-  const canonical = JSON.stringify({ positions: norm.positions, viewport: norm.viewport });
+  // 仅在确有弯折数据时把 edgeBends 纳入摘要：无弯折画板的 revision 与旧版完全一致
+  const canonical = JSON.stringify(
+    norm.edgeBends
+      ? { positions: norm.positions, viewport: norm.viewport, edgeBends: norm.edgeBends }
+      : { positions: norm.positions, viewport: norm.viewport },
+  );
   return crypto
     .createHash('sha1')
     .update(String(archMd))
@@ -236,7 +241,7 @@ export async function createApp(options = {}) {
       throw err;
     }
     const parsed = parseArchMd(md);
-    const layout = pruneLayoutToNodes(await readLayout(id), parsed.nodes);
+    const layout = pruneLayoutToNodes(await readLayout(id), parsed.nodes, parsed.edges);
     return {
       id,
       title: parsed.title || '未命名方案',
@@ -279,6 +284,7 @@ export async function createApp(options = {}) {
     await fsp.mkdir(layoutDir, { recursive: true });
     await writeFileAtomic(mdPath(id), archMd);
     const layoutFile = { version: 1, positions: normLayout.positions, viewport: normLayout.viewport };
+    if (normLayout.edgeBends) layoutFile.edgeBends = normLayout.edgeBends;
     await writeFileAtomic(layoutPath(id), JSON.stringify(layoutFile, null, 2) + '\n');
     return rev;
   }
@@ -534,12 +540,14 @@ export async function createApp(options = {}) {
 
     // 布局合并规则：
     //  - 传了 layout.positions（对象）→ 整表覆盖（随后按当前节点清理僵尸坐标）
-    //  - 仅传 layout.viewport → positions 保持不动、viewport 更新
+    //  - 传了 layout.edgeBends（对象或 null）→ 整表覆盖（随后按当前连线清理失效弯折）
+    //  - 仅传 layout.viewport → positions / edgeBends 保持不动、viewport 更新
     //  - 字段缺省 → 保留旧值
     const baseLayout = normalizeLayout(current.layout);
     const layoutIn = body.layout && typeof body.layout === 'object' && !Array.isArray(body.layout) ? body.layout : null;
     let nextPositions = baseLayout.positions;
     let nextViewport = baseLayout.viewport;
+    let nextEdgeBends = baseLayout.edgeBends || {};
     if (layoutIn) {
       if (layoutIn.positions && typeof layoutIn.positions === 'object' && !Array.isArray(layoutIn.positions)) {
         nextPositions = normalizeLayout({ positions: layoutIn.positions }).positions;
@@ -549,8 +557,16 @@ export async function createApp(options = {}) {
       } else if (layoutIn.viewport && typeof layoutIn.viewport === 'object') {
         nextViewport = normalizeLayout({ viewport: layoutIn.viewport }).viewport;
       }
+      if (Object.prototype.hasOwnProperty.call(layoutIn, 'edgeBends')) {
+        nextEdgeBends =
+          layoutIn.edgeBends === null ? {} : normalizeLayout({ edgeBends: layoutIn.edgeBends }).edgeBends || {};
+      }
     }
-    const nextLayout = pruneLayoutToNodes({ positions: nextPositions, viewport: nextViewport }, parsedFinal.nodes);
+    const nextLayout = pruneLayoutToNodes(
+      { positions: nextPositions, viewport: nextViewport, edgeBends: nextEdgeBends },
+      parsedFinal.nodes,
+      parsedFinal.edges,
+    );
 
     const mdChanged = finalArchMd !== current.archMd;
     if (mdChanged) {
@@ -558,10 +574,9 @@ export async function createApp(options = {}) {
       knownRevs.set(id, rev);
       await writeFileAtomic(mdPath(id), finalArchMd);
       await fsp.mkdir(layoutDir, { recursive: true });
-      await writeFileAtomic(
-        layoutPath(id),
-        JSON.stringify({ version: 1, positions: nextLayout.positions, viewport: nextLayout.viewport }, null, 2) + '\n',
-      );
+      const layoutOut = { version: 1, positions: nextLayout.positions, viewport: nextLayout.viewport };
+      if (nextLayout.edgeBends) layoutOut.edgeBends = nextLayout.edgeBends;
+      await writeFileAtomic(layoutPath(id), JSON.stringify(layoutOut, null, 2) + '\n');
     } else {
       await writeBoardFiles(id, finalArchMd, nextLayout);
     }

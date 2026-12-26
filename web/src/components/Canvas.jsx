@@ -14,6 +14,8 @@ import { PlusIcon, CodeIcon, LogoIcon, HandIcon } from './Icons.jsx';
 import { isEditableTarget } from '../utils/dom.js';
 import { FIT_PADDING } from '../utils/viewport.js';
 import { setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
+import { computeBoardLabelLayout } from '../utils/labelLayout.js';
+import { estimateNodeSize } from '../utils/cardTypes.js';
 
 const NODE_TYPES = { arch: ArchNode };
 const EDGE_TYPES = { arch: ArchEdge };
@@ -106,6 +108,7 @@ export default function Canvas({ store }) {
   const {
     doc,
     positions,
+    edgeBends,
     layoutDir,
     selection,
     highlightIds,
@@ -135,6 +138,11 @@ export default function Canvas({ store }) {
   isPanModeRef.current = isPanMode;
   const [isPanning, setIsPanning] = useState(false);
   const [openMenuNodeId, setOpenMenuNodeId] = useState(null);
+  // 关系标签实测尺寸（胶囊 key → {w,h}）与节点尺寸版本号：变化时触发全局标签重排
+  const [pillSizes, setPillSizes] = useState({});
+  const pillSizesRef = useRef({});
+  const [dimsVersion, setDimsVersion] = useState(0);
+  const measuredRef = useRef(new Map());
 
   // 卡片快捷菜单同一时间只开一个；切方案、移动模式、节点移除时立即收起
   useEffect(() => {
@@ -159,6 +167,16 @@ export default function Canvas({ store }) {
   }, [doc.nodes, openMenuNodeId]);
   const stageRef = useRef(null);
   const panRef = useRef(null);
+
+  // 关系标签胶囊 DOM 实测尺寸回传（按胶囊 key 缓存，变化超过 0.5px 才触发重排）
+  function reportPillSize(key, w, h) {
+    if (!key || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+    const prev = pillSizesRef.current[key];
+    if (prev && Math.abs(prev.w - w) < 0.5 && Math.abs(prev.h - h) < 0.5) return;
+    const next = { ...pillSizesRef.current, [key]: { w, h } };
+    pillSizesRef.current = next;
+    setPillSizes(next);
+  }
 
   // 把 React Flow 的实例方法交给 store（新增卡片定位、缩放按钮、排版后适应画面）
   useEffect(() => {
@@ -205,6 +223,13 @@ export default function Canvas({ store }) {
       onStartEditEdge: (id) => storeRef.current.startEdgeEdit(id),
       onCommitLabel: (id, label) => storeRef.current.commitEdgeLabel(id, label),
       onCancelEditEdge: () => storeRef.current.stopEdgeEdit(),
+      // 连线手动弯折（拖线身掰弯走线）与复位
+      onBendStart: (id) => storeRef.current.beginEdgeBend(id),
+      onBendPreview: (id, bend) => storeRef.current.previewEdgeBend(id, bend),
+      onBendEnd: () => storeRef.current.endEdgeBend(),
+      onBendCancel: () => storeRef.current.cancelEdgeBend(),
+      onResetBend: (id) => storeRef.current.resetEdgeBend(id),
+      onPillSize: (key, w, h) => reportPillSize(key, w, h),
       // 任务卡完成态（乐观更新，支持撤销与保存失败回滚）
       onToggleTaskDone: (id) => storeRef.current.toggleTaskDone(id),
       onSetNodeTaskDone: (id, done) => storeRef.current.setNodeTaskDone(id, done),
@@ -222,7 +247,6 @@ export default function Canvas({ store }) {
   // React Flow 13 会把节点尺寸（measured）缓存在传入的节点对象上；
   // 若每次渲染都重建节点对象且丢失 measured，节点会短暂甚至持续被隐藏。
   // 这里做两件事：1) 缓存实测尺寸，新建节点对象时带上；2) 内容/位置未变的节点复用同一个对象。
-  const measuredRef = useRef(new Map());
   const rfNodeCacheRef = useRef(new Map());
 
   const rfNodes = useMemo(() => {
@@ -316,34 +340,73 @@ export default function Canvas({ store }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.nodes, positions, layoutDir, selection, highlightIds, resolvedMode, openMenuNodeId]);
 
+  // 关系标签全局自动避让：所有可见胶囊（含汇合组共用胶囊 / 编辑态输入框）在同一轮确定性求解中落位，
+  // 两两不重叠；节点拖动、连线弯折、增删边、改标签、实测尺寸变化都会触发重排。
+  const labelLayout = useMemo(() => {
+    const nodeSizes = {};
+    for (const n of doc.nodes) {
+      const m = measuredRef.current.get(n.id);
+      if (m && m.width > 0 && m.height > 0) nodeSizes[n.id] = { width: m.width, height: m.height };
+      else nodeSizes[n.id] = estimateNodeSize(n);
+    }
+    return computeBoardLabelLayout({
+      edges: doc.edges,
+      nodes: doc.nodes,
+      positions,
+      nodeSizes,
+      layoutDir,
+      edgeBends,
+      selection,
+      editingEdgeId,
+      pillSizes,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.nodes, doc.edges, positions, layoutDir, edgeBends, selection, editingEdgeId, pillSizes, dimsVersion]);
+
   const rfEdges = useMemo(
     () =>
-      doc.edges.map((e) => ({
-        id: e.id,
-        type: 'arch',
-        source: e.source,
-        target: e.target,
-        sourceHandle: 'out',
-        targetHandle: 'in',
-        data: {
-          label: e.label || '',
-          isSelected: selection?.type === 'edge' && selection.id === e.id,
-          isEditing: editingEdgeId === e.id,
-          onStartEdit: handlers.onStartEditEdge,
-          onCommitLabel: handlers.onCommitLabel,
-          onCancelEdit: handlers.onCancelEditEdge,
-        },
-        selectable: false,
-        focusable: true,
-        ariaLabel: edgeAriaLabel(e),
-        ariaRole: 'button',
-        domAttributes: {
-          'aria-roledescription': '连线',
-          'aria-keyshortcuts': 'Enter Space Delete',
-        },
-      })),
+      doc.edges.map((e) => {
+        const meta = labelLayout.meta.get(e.id) || null;
+        const placement = meta
+          ? labelLayout.placements.get(meta.editing ? meta.editKey : meta.pillKey) || null
+          : null;
+        return {
+          id: e.id,
+          type: 'arch',
+          source: e.source,
+          target: e.target,
+          sourceHandle: 'out',
+          targetHandle: 'in',
+          data: {
+            label: e.label || '',
+            isSelected: selection?.type === 'edge' && selection.id === e.id,
+            isEditing: editingEdgeId === e.id,
+            onStartEdit: handlers.onStartEditEdge,
+            onCommitLabel: handlers.onCommitLabel,
+            onCancelEdit: handlers.onCancelEditEdge,
+            bend: (edgeBends && edgeBends[e.id]) || null,
+            pillMeta: meta,
+            placement,
+            isPanMode,
+            onBendStart: handlers.onBendStart,
+            onBendPreview: handlers.onBendPreview,
+            onBendEnd: handlers.onBendEnd,
+            onBendCancel: handlers.onBendCancel,
+            onResetBend: handlers.onResetBend,
+            onPillSize: handlers.onPillSize,
+          },
+          selectable: false,
+          focusable: true,
+          ariaLabel: edgeAriaLabel(e),
+          ariaRole: 'button',
+          domAttributes: {
+            'aria-roledescription': '连线',
+            'aria-keyshortcuts': 'Enter Space Delete',
+          },
+        };
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc.edges, selection, editingEdgeId],
+    [doc.edges, selection, editingEdgeId, labelLayout, edgeBends, isPanMode],
   );
 
   // 切方案/载入时应用视图：优先恢复保存的视口；没有视口时自动适应画面
@@ -464,9 +527,13 @@ export default function Canvas({ store }) {
       } else if (c.type === 'dimensions' && c.dimensions) {
         // 记录实测尺寸并写回缓存节点对象，下一次重建节点时不会丢失 measured
         const dims = { width: c.dimensions.width, height: c.dimensions.height };
+        const prev = measuredRef.current.get(c.id);
         measuredRef.current.set(c.id, dims);
         const cached = rfNodeCacheRef.current.get(c.id);
         if (cached) cached.measured = { width: dims.width, height: dims.height };
+        if (!prev || Math.abs(prev.width - dims.width) > 0.5 || Math.abs(prev.height - dims.height) > 0.5) {
+          setDimsVersion((v) => v + 1);
+        }
       }
     }
     if (positionChanges.length) store.applyPositionChanges(positionChanges);
@@ -617,6 +684,19 @@ export default function Canvas({ store }) {
     store.startEdgeEdit(edge.id);
   }
 
+  // 双击连线：仅当该连线有手动弯折时复位走线，并收起双击前两次单击顺带打开的编辑浮层；
+  // 未弯折的连线双击不做特殊处理（沿用既有点击编辑行为）。
+  function handleEdgeDoubleClick(event, edge) {
+    if (isPanModeRef.current) return;
+    const id = edge?.id;
+    if (!id) return;
+    const bends = storeRef.current.edgeBends;
+    if (!bends || !bends[id]) return;
+    event?.stopPropagation?.();
+    storeRef.current.stopEdgeEdit();
+    storeRef.current.resetEdgeBend(id);
+  }
+
   // 连线 ↔ 关系标签双向悬停联动：连线这一侧交给 React Flow 的边悬停回调，
   // 写进共享 store；标签那一侧由 ArchEdge 自己写同一个 store（见 utils/edgeHover.js）。
   function handleEdgeMouseEnter(_event, edge) {
@@ -672,6 +752,7 @@ export default function Canvas({ store }) {
         isValidConnection={isValidConnection}
         onNodeClick={handleNodeClick}
         onEdgeClick={handleEdgeClick}
+        onEdgeDoubleClick={handleEdgeDoubleClick}
         onEdgeMouseEnter={handleEdgeMouseEnter}
         onEdgeMouseLeave={handleEdgeMouseLeave}
         onPaneClick={handlePaneClick}

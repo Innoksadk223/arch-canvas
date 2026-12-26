@@ -173,7 +173,24 @@ export function normalizeEdges(raw, nodeIds) {
   return out;
 }
 
-/** 规范化坐标与视角数据 */
+/** 规范化连线 id（仅接受 `source->target`，两端各为合法节点 id） */
+export function normalizeEdgeId(raw) {
+  const s = String(raw ?? '').trim();
+  const parts = s.split('->');
+  if (parts.length !== 2) return '';
+  const source = sanitizeNodeId(parts[0]);
+  const target = sanitizeNodeId(parts[1]);
+  if (!source || !target || source === target) return '';
+  if (source !== parts[0] || target !== parts[1]) return '';
+  return makeEdgeId(source, target);
+}
+
+/**
+ * 规范化坐标、视角与手动弯折数据。
+ * - edgeBends 是可选的连线弯折表：{ "<source->target>": { dx, dy } }，
+ *   dx/dy 表示曲线中点相对默认贝塞尔中点的流坐标偏移；空表时不带该 key，
+ *   保证没有弯折的旧布局文件与历史断言完全不变。
+ */
 export function normalizeLayout(raw) {
   const positions = {};
   const src = raw && typeof raw === 'object' && raw.positions && typeof raw.positions === 'object' ? raw.positions : {};
@@ -197,18 +214,54 @@ export function normalizeLayout(raw) {
       viewport = { x: vx, y: vy, zoom: vz };
     }
   }
-  return { positions, viewport };
+  const edgeBends = {};
+  const bendSrc =
+    raw && typeof raw === 'object' && raw.edgeBends && typeof raw.edgeBends === 'object' && !Array.isArray(raw.edgeBends)
+      ? raw.edgeBends
+      : {};
+  for (const key of Object.keys(bendSrc).sort()) {
+    const b = bendSrc[key];
+    if (!b || typeof b !== 'object') continue;
+    const dx = Number(b.dx);
+    const dy = Number(b.dy);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+    const rdx = Math.round(dx * 100) / 100;
+    const rdy = Math.round(dy * 100) / 100;
+    // 极小偏移等同未弯折，避免刷新后残留一条“看不见的弯折”
+    if (Math.abs(rdx) < 0.5 && Math.abs(rdy) < 0.5) continue;
+    const id = normalizeEdgeId(key);
+    if (!id) continue;
+    edgeBends[id] = { dx: rdx, dy: rdy };
+  }
+  const out = { positions, viewport };
+  if (Object.keys(edgeBends).length) out.edgeBends = edgeBends;
+  return out;
 }
 
-/** 只保留当前节点集合对应的坐标（清理已删除节点残留） */
-export function pruneLayoutToNodes(layout, nodes) {
+/** 只保留当前节点 / 连线集合对应的坐标与弯折（清理已删除节点/连线残留） */
+export function pruneLayoutToNodes(layout, nodes, edges) {
   const base = normalizeLayout(layout);
   const ids = new Set((Array.isArray(nodes) ? nodes : []).map((n) => n.id));
   const positions = {};
   for (const [id, p] of Object.entries(base.positions)) {
     if (ids.has(id)) positions[id] = p;
   }
-  return { positions, viewport: base.viewport };
+  const out = { positions, viewport: base.viewport };
+  if (base.edgeBends) {
+    const edgeIds = Array.isArray(edges)
+      ? new Set(
+          edges
+            .map((e) => (e && typeof e === 'object' ? normalizeEdgeId(e.id) || makeEdgeId(sanitizeNodeId(e.source), sanitizeNodeId(e.target)) : ''))
+            .filter(Boolean),
+        )
+      : null;
+    const edgeBends = {};
+    for (const [id, bend] of Object.entries(base.edgeBends)) {
+      if (!edgeIds || edgeIds.has(id)) edgeBends[id] = bend;
+    }
+    if (Object.keys(edgeBends).length) out.edgeBends = edgeBends;
+  }
+  return out;
 }
 
 /**

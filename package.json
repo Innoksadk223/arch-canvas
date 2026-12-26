@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.mjs",
     "dev": "node server/index.mjs",
-    "test": "node server/test-core.mjs && node web/test-cardTypes.mjs",
+    "test": "node server/test-core.mjs && node web/test-cardTypes.mjs && node web/test-edgeLayout.mjs",
     "test:core": "node server/test-core.mjs",
     "test:web": "node web/test-cardTypes.mjs",
     "dev:web": "npm --prefix web run dev",
