@@ -41,6 +41,7 @@ export default function ArchEdge({
     onBendPreview,
     onBendEnd,
     onBendCancel,
+    onResetBend,
     onPillSize,
   } = data;
   const allEdges = useEdges();
