@@ -74,9 +74,21 @@ export default function ArchEdge({
   // 拖线身掰弯的指针状态（不触发渲染，避免拖动时反复 setState）
   const dragRef = useRef(null);
   const suppressClickRef = useRef(false);
+  const clickTimerRef = useRef(null);
   const [isBending, setIsBending] = useState(false);
   const geomRef = useRef(geom);
   geomRef.current = geom;
+
+  // 卸载时清掉未触发的单击定时器
+  useEffect(
+    () => () => {
+      if (clickTimerRef.current) {
+        clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   // 边被移除 / 换板时，别把共享悬停状态留在一条已不存在的边上
   useEffect(() => () => clearHoveredEdgeId(id), [id]);
@@ -268,11 +280,34 @@ export default function ArchEdge({
     finishBendDrag(e, false);
   }
 
+  // 线身单击：延迟一小段（双击判定窗）再进入标签编辑；若期间发生双击则取消，避免双击复位时闪出编辑框
   function handleHandleClick(e) {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       e.preventDefault();
       e.stopPropagation();
+      return;
+    }
+    e.stopPropagation();
+    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    clickTimerRef.current = setTimeout(() => {
+      clickTimerRef.current = null;
+      onStartEdit?.(id);
+    }, 230);
+  }
+
+  // 线身双击：已手动掰弯的连线 → 复位走线；未弯折的连线 → 照常打开标签编辑
+  function handleHandleDoubleClick(e) {
+    if (clickTimerRef.current) {
+      clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    e.stopPropagation();
+    if (bendDx || bendDy) {
+      clearHoveredEdgeId(id);
+      onResetBend?.(id);
+    } else {
+      onStartEdit?.(id);
     }
   }
 
@@ -310,6 +345,7 @@ export default function ArchEdge({
         onPointerCancel={handleBendPointerCancel}
         onLostPointerCapture={handleBendLostPointerCapture}
         onClick={handleHandleClick}
+        onDoubleClick={handleHandleDoubleClick}
       />
       {isEditing ? (
         <EdgeLabelRenderer>
