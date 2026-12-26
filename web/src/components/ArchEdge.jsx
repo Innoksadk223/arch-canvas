@@ -280,7 +280,8 @@ export default function ArchEdge({
     finishBendDrag(e, false);
   }
 
-  // 线身单击：延迟一小段（双击判定窗）再进入标签编辑；若期间发生双击则取消，避免双击复位时闪出编辑框
+  // 线身单击：未弯折的连线立即进入标签编辑；已弯折的连线稍等一个双击判定窗（320ms）再进入，
+  // 若期间发生双击则由 handleHandleDoubleClick 取消定时并复位走线，避免编辑框抢走第二下点击。
   function handleHandleClick(e) {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
@@ -289,11 +290,20 @@ export default function ArchEdge({
       return;
     }
     e.stopPropagation();
+    const bent = Boolean(bendDx || bendDy);
+    if (!bent) {
+      if (clickTimerRef.current) {
+        clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+      }
+      onStartEdit?.(id);
+      return;
+    }
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
     clickTimerRef.current = setTimeout(() => {
       clickTimerRef.current = null;
       onStartEdit?.(id);
-    }, 230);
+    }, 320);
   }
 
   // 线身双击：已手动掰弯的连线 → 复位走线；未弯折的连线 → 照常打开标签编辑
