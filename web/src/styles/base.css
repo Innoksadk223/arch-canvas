@@ -184,7 +184,8 @@ kbd {
     stroke-width var(--dur-base) var(--ease-out);
 }
 
-.react-flow__edge:hover .react-flow__edge-path.arch-edge-path {
+.react-flow__edge:hover .react-flow__edge-path.arch-edge-path,
+.react-flow__edge-path.arch-edge-path.is-hovered {
   stroke: var(--edge-hover);
   stroke-width: 2.05;
 }
@@ -211,7 +212,8 @@ kbd {
 }
 
 .react-flow__edge:hover .arch-edge-flow,
-.arch-edge-flow.is-selected {
+.arch-edge-flow.is-selected,
+.arch-edge-flow.is-hovered {
   opacity: 0.85;
   stroke: var(--edge-active);
   stroke-width: 2.2;
@@ -238,12 +240,14 @@ kbd {
 }
 
 .arch-edge-leader.is-selected line,
+.arch-edge-leader.is-hovered line,
 .react-flow__edge:hover .arch-edge-leader line {
   stroke: var(--edge-active);
   opacity: 0.95;
 }
 
 .arch-edge-leader.is-selected circle,
+.arch-edge-leader.is-hovered circle,
 .react-flow__edge:hover .arch-edge-leader circle {
   stroke: var(--edge-active);
 }
@@ -251,6 +255,7 @@ kbd {
 @media (prefers-reduced-motion: no-preference) {
   .arch-edge-flow.is-primary,
   .arch-edge-flow.is-selected,
+  .arch-edge-flow.is-hovered,
   .react-flow__edge:hover .arch-edge-flow {
     animation: edgeFlowDash 2.6s linear infinite;
   }

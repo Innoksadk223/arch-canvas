@@ -13,6 +13,7 @@ import ArchEdge from './ArchEdge.jsx';
 import { PlusIcon, CodeIcon, LogoIcon, HandIcon } from './Icons.jsx';
 import { isEditableTarget } from '../utils/dom.js';
 import { FIT_PADDING } from '../utils/viewport.js';
+import { setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
 
 const NODE_TYPES = { arch: ArchNode };
 const EDGE_TYPES = { arch: ArchEdge };
@@ -142,7 +143,15 @@ export default function Canvas({ store }) {
 
   useEffect(() => {
     setOpenMenuNodeId(null);
+    clearHoveredEdgeId();
   }, [doc.id]);
+
+  // 切进移动模式或画布卸载时，清掉可能残留的“悬停连线”，避免别的连线/标签一直亮着
+  useEffect(() => {
+    if (isPanMode) clearHoveredEdgeId();
+  }, [isPanMode]);
+
+  useEffect(() => () => clearHoveredEdgeId(), []);
 
   useEffect(() => {
     if (!openMenuNodeId) return;
@@ -602,9 +611,21 @@ export default function Canvas({ store }) {
   function handleEdgeClick(event, edge) {
     event.stopPropagation?.();
     if (isPanMode) return;
+    clearHoveredEdgeId();
     setOpenMenuNodeId(null);
     blurCanvasPointerFocus(event);
     store.startEdgeEdit(edge.id);
+  }
+
+  // 连线 ↔ 关系标签双向悬停联动：连线这一侧交给 React Flow 的边悬停回调，
+  // 写进共享 store；标签那一侧由 ArchEdge 自己写同一个 store（见 utils/edgeHover.js）。
+  function handleEdgeMouseEnter(_event, edge) {
+    if (isPanModeRef.current) return;
+    setHoveredEdgeId(edge?.id ?? null);
+  }
+
+  function handleEdgeMouseLeave(_event, edge) {
+    clearHoveredEdgeId(edge?.id);
   }
 
   function handlePaneClick() {
@@ -651,6 +672,8 @@ export default function Canvas({ store }) {
         isValidConnection={isValidConnection}
         onNodeClick={handleNodeClick}
         onEdgeClick={handleEdgeClick}
+        onEdgeMouseEnter={handleEdgeMouseEnter}
+        onEdgeMouseLeave={handleEdgeMouseLeave}
         onPaneClick={handlePaneClick}
         onMove={() => setOpenMenuNodeId((prev) => (prev ? null : prev))}
         onNodeDragStart={() => {

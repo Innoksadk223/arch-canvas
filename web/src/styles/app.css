@@ -2254,6 +2254,21 @@
   background: var(--surface-card);
 }
 
+/* 悬停联动高亮：悬停连线（或同组连线）时，对应关系标签同步亮起；悬停标签自身也走这一态。
+   用强调色描边 + 淡强调底色 + 外圈光晕，尺寸与位置不变，连线密集时也一眼能配对。 */
+.edge-label-pill.is-hovered {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft-strong);
+  box-shadow: 0 0 0 3.5px var(--accent-soft-strong), var(--shadow-label);
+}
+
+.edge-label-pill.is-hovered .edge-label-count {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
 .edge-label-editor {
   position: absolute;
   pointer-events: all;

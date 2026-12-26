@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, Position, getBezierPath, useEdges, useNodes } from '@xyflow/react';
 import { isImeComposing } from '../utils/dom.js';
+import { useHoveredEdgeId, setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
 
 const DEFAULT_NODE_W = 232;
 const DEFAULT_NODE_H = 148;
@@ -210,6 +211,10 @@ export default function ArchEdge({
   const [draft, setDraft] = useState(label || '');
   const composingRef = useRef(false);
   const inputRef = useRef(null);
+  const hoveredEdgeId = useHoveredEdgeId();
+
+  // 边被移除 / 换板时，别把共享悬停状态留在一条已不存在的边上
+  useEffect(() => () => clearHoveredEdgeId(id), [id]);
 
   useEffect(() => {
     if (!isEditing) return;
@@ -253,35 +258,42 @@ export default function ArchEdge({
 
   // 同目标且同关系标签的多条汇合边：优先挑选跨度最短（紧邻目标）且居中纵坐标的一条代表边展示汇总胶囊
   const cleanLabel = String(label || '').trim();
+  // 同组边（同目标 + 同关系标签）先整体算出来：既用于“多边共用一颗汇总胶囊”，也用于悬停联动
+  const siblings =
+    cleanLabel && target && Array.isArray(allEdges)
+      ? allEdges.filter(
+          (edge) => edge && edge.target === target && String(edge.data?.label || '').trim() === cleanLabel,
+        )
+      : [];
   let groupCount = 1;
   let suppressDuplicatePill = false;
-  if (cleanLabel && !isSelected && !isEditing && target && Array.isArray(allEdges)) {
-    const siblings = allEdges.filter(
-      (edge) => edge && edge.target === target && String(edge.data?.label || '').trim() === cleanLabel,
-    );
-    if (siblings.length > 1) {
-      const anySiblingActive = siblings.some((edge) => edge.data?.isSelected || edge.data?.isEditing);
-      groupCount = siblings.length;
-      if (anySiblingActive) {
+  if (cleanLabel && !isSelected && !isEditing && siblings.length > 1) {
+    const anySiblingActive = siblings.some((edge) => edge.data?.isSelected || edge.data?.isEditing);
+    groupCount = siblings.length;
+    if (anySiblingActive) {
+      suppressDuplicatePill = true;
+    } else {
+      const nodeMap = new Map((allNodes || []).map((n) => [n.id, n]));
+      const targetNode = nodeMap.get(target);
+      const scored = siblings.map((edge, idx) => {
+        const srcNode = nodeMap.get(edge.source);
+        const dx = targetNode && srcNode ? Math.abs((targetNode.position?.x ?? 0) - (srcNode.position?.x ?? 0)) : 0;
+        const dy = targetNode && srcNode ? Math.abs((targetNode.position?.y ?? 0) - (srcNode.position?.y ?? 0)) : 0;
+        const span = dx + dy * 0.35;
+        return { edge, span, dy, idx };
+      });
+      scored.sort((a, b) => a.span - b.span || a.dy - b.dy || a.idx - b.idx);
+      const representative = scored[0]?.edge;
+      if (representative && representative.id !== id) {
         suppressDuplicatePill = true;
-      } else {
-        const nodeMap = new Map((allNodes || []).map((n) => [n.id, n]));
-        const targetNode = nodeMap.get(target);
-        const scored = siblings.map((edge, idx) => {
-          const srcNode = nodeMap.get(edge.source);
-          const dx = targetNode && srcNode ? Math.abs((targetNode.position?.x ?? 0) - (srcNode.position?.x ?? 0)) : 0;
-          const dy = targetNode && srcNode ? Math.abs((targetNode.position?.y ?? 0) - (srcNode.position?.y ?? 0)) : 0;
-          const span = dx + dy * 0.35;
-          return { edge, span, dy, idx };
-        });
-        scored.sort((a, b) => a.span - b.span || a.dy - b.dy || a.idx - b.idx);
-        const representative = scored[0]?.edge;
-        if (representative && representative.id !== id) {
-          suppressDuplicatePill = true;
-        }
       }
     }
   }
+
+  // 悬停联动：悬停本边、同组共用胶囊的任一条边，或它们共用的标签胶囊 → 整组连线与标签一起进入高亮态
+  const isHoverLinked =
+    hoveredEdgeId != null &&
+    (hoveredEdgeId === id || siblings.some((edge) => edge.id === hoveredEdgeId));
 
   const isVertical = sourcePosition === Position.Bottom || targetPosition === Position.Top;
   const shouldShowPill = Boolean((label || isSelected) && !suppressDuplicatePill);
@@ -316,15 +328,15 @@ export default function ArchEdge({
         id={id}
         path={edgePath}
         interactionWidth={26}
-        className={`arch-edge-path ${isSelected ? 'is-selected' : ''}`.trim()}
+        className={`arch-edge-path ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
       />
       <path
         d={edgePath}
-        className={`arch-edge-flow ${isPrimaryFlow ? 'is-primary' : ''} ${isSelected ? 'is-selected' : ''}`.trim()}
+        className={`arch-edge-flow ${isPrimaryFlow ? 'is-primary' : ''} ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
         aria-hidden="true"
       />
       {showLeader && (
-        <g className={`arch-edge-leader ${isSelected ? 'is-selected' : ''}`.trim()} aria-hidden="true">
+        <g className={`arch-edge-leader ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()} aria-hidden="true">
           <line x1={labelX} y1={labelY} x2={placement.x} y2={placement.y} />
           <circle cx={labelX} cy={labelY} r="2.4" />
         </g>
@@ -363,7 +375,8 @@ export default function ArchEdge({
           <EdgeLabelRenderer>
             <button
               type="button"
-              className={`edge-label-pill nodrag nopan ${isSelected ? 'is-selected' : ''} ${label ? '' : 'is-empty'} ${groupCount > 1 ? 'is-merged' : ''} ${placement.shifted ? 'is-offset' : ''}`.trim()}
+              data-edge-id={id}
+              className={`edge-label-pill nodrag nopan ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''} ${label ? '' : 'is-empty'} ${groupCount > 1 ? 'is-merged' : ''} ${placement.shifted ? 'is-offset' : ''}`.trim()}
               style={{ transform: `translate(-50%, -50%) translate(${placement.x}px, ${placement.y}px)` }}
               title={
                 label
@@ -372,8 +385,17 @@ export default function ArchEdge({
                     : `关系标签：${label}（点击编辑）`
                   : '点击添加关系标签'
               }
+              onPointerEnter={(e) => {
+                if (e.pointerType === 'touch') return;
+                setHoveredEdgeId(id);
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType === 'touch') return;
+                clearHoveredEdgeId(id);
+              }}
               onClick={(e) => {
                 e.stopPropagation();
+                clearHoveredEdgeId(id);
                 onStartEdit?.(id);
               }}
               onDoubleClick={(e) => e.stopPropagation()}
