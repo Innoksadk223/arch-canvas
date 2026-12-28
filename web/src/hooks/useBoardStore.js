@@ -10,7 +10,7 @@ import {
   getUiState,
   updateUiState,
 } from '../api/client.js';
-import { serializeDoc, parseArchMd } from '../utils/archDsl.js';
+import { serializeDoc, parseArchMd, normalizeDetailText } from '../utils/archDsl.js';
 import { estimateTokens } from '../utils/tokens.js';
 import {
   parseBoardIdFromLocation,
@@ -1728,10 +1728,14 @@ export function useBoardStore() {
 
   function updateNodeField(nodeId, field, value, opts = {}) {
     let nextValue = value;
-    if (field === 'title' || field === 'detail') {
+    if (field === 'title') {
       nextValue = String(value ?? '').replace(/[\r\n]+/g, ' ');
-    } else if (field === 'tags' || field === 'details') {
+    } else if (field === 'detail') {
+      nextValue = normalizeDetailText(value);
+    } else if (field === 'tags') {
       nextValue = Array.isArray(value) ? value.map((v) => String(v ?? '').replace(/[\r\n]+/g, ' ')) : [];
+    } else if (field === 'details') {
+      nextValue = Array.isArray(value) ? value.map((v) => normalizeDetailText(v)) : [];
     } else {
       return false;
     }
@@ -1828,7 +1832,9 @@ export function useBoardStore() {
 
   // ---------- 对照卡双栏动作（乐观更新 + 撤销/重做，统一经 mutateDoc 保存与回滚） ----------
   function sanitizeCompareText(v) {
-    return String(v ?? '').replace(/[\r\n]+/g, ' ');
+    const raw = String(v ?? '').replace(/\r\n?/g, '\n');
+    if (raw.includes('\n')) return normalizeDetailText(raw);
+    return raw.trim();
   }
 
   /** 把对照卡纯函数返回的 { detail, details }（或 columns 结构）写回节点；仅更新变化的字段 */

@@ -65,6 +65,8 @@
   --surface-pill: #eee8dc;
   --surface-inset: rgba(45, 41, 34, 0.042);
   --surface-highlight: rgba(255, 255, 255, 0.78);
+  /* 卡片 Markdown ==高亮== 底色：宣纸暖荧光笔，克制不刺眼 */
+  --md-mark-bg: rgba(224, 176, 80, 0.32);
 
   --border-hair: rgba(45, 41, 34, 0.105);
   --border-mid: rgba(45, 41, 34, 0.17);
@@ -194,6 +196,8 @@
   --surface-pill: #ebeff5;
   --surface-inset: rgba(18, 28, 44, 0.038);
   --surface-highlight: rgba(255, 255, 255, 0.92);
+  /* 卡片 Markdown ==高亮== 底色：雾铝清透淡黄 */
+  --md-mark-bg: rgba(236, 190, 76, 0.28);
 
   --border-hair: rgba(18, 28, 44, 0.095);
   --border-mid: rgba(18, 28, 44, 0.16);
@@ -302,6 +306,8 @@
   --surface-pill: #262a32;
   --surface-inset: rgba(255, 255, 255, 0.038);
   --surface-highlight: rgba(255, 252, 244, 0.055);
+  /* 卡片 Markdown ==高亮== 底色：夜灯暗琥珀，浅字高对比 */
+  --md-mark-bg: rgba(201, 156, 93, 0.3);
 
   --border-hair: rgba(255, 252, 244, 0.085);
   --border-mid: rgba(255, 252, 244, 0.145);

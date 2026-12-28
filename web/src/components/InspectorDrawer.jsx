@@ -14,6 +14,7 @@ import {
   TrashIcon,
 } from './Icons.jsx';
 import { estimateTokens } from '../utils/tokens.js';
+import { normalizeDetailText } from '../utils/archDsl.js';
 import { formatUpdatedAt, isImeComposing } from '../utils/dom.js';
 import AutoGrowTextarea from './AutoGrowTextarea.jsx';
 import {
@@ -155,12 +156,18 @@ function CommitField({ value, onCommit, onEnter, multiline = false, inputRef = n
   }, [value]);
 
   function normalize(raw) {
+    if (multiline) return normalizeDetailText(raw);
     return String(raw ?? '').replace(/[\r\n]+/g, ' ').trim();
   }
 
-  /** 单条字段不保留硬换行：粘贴多行时折成空格，软折行只由文本框排版产生 */
+  /** 单行字段把硬换行折成空格；多行字段保留 \n，仅规范 CRLF */
   function singleLine(raw) {
     return String(raw ?? '').replace(/[\r\n]+/g, ' ');
+  }
+
+  function draftText(raw) {
+    if (multiline) return String(raw ?? '').replace(/\r\n?/g, '\n');
+    return singleLine(raw);
   }
 
   function commitDraft(raw) {
@@ -178,7 +185,7 @@ function CommitField({ value, onCommit, onEnter, multiline = false, inputRef = n
 
   function handleChange(e) {
     dirtyRef.current = true;
-    setDraft(singleLine(e.target.value));
+    setDraft(draftText(e.target.value));
   }
 
   function handleBlur() {
@@ -191,6 +198,7 @@ function CommitField({ value, onCommit, onEnter, multiline = false, inputRef = n
   function handleKeyDown(e) {
     e.stopPropagation();
     if (isImeComposing(e) || composingRef.current) return; // 输入法选词回车不提交
+    if (multiline && e.key === 'Enter' && e.shiftKey) return; // Shift+Enter 在属性抽屉里也插入换行
     if (e.key === 'Enter') {
       e.preventDefault();
       const normalized = normalize(latestRef.current.draft);
@@ -223,7 +231,7 @@ function CommitField({ value, onCommit, onEnter, multiline = false, inputRef = n
     },
     onCompositionEnd: (e) => {
       composingRef.current = false;
-      setDraft(singleLine(e.currentTarget.value));
+      setDraft(draftText(e.currentTarget.value));
     },
     onKeyDown: handleKeyDown,
     onBlur: handleBlur,
@@ -464,13 +472,13 @@ export default function InspectorDrawer({ store }) {
   }
 
   function handleCompareAddChange(side, value) {
-    setCompareDrafts((prev) => ({ ...prev, [side]: String(value ?? '').replace(/[\r\n]+/g, ' ') }));
+    setCompareDrafts((prev) => ({ ...prev, [side]: String(value ?? '').replace(/\r\n?/g, '\n') }));
   }
 
   function submitCompareAdd(side) {
     if (!selectedNode || !compare) return;
     if (compareComposingRef.current) return;
-    const text = String(compareDrafts[side] ?? '').trim();
+    const text = normalizeDetailText(compareDrafts[side]);
     if (!text) return;
     addCompareItem(selectedNode.id, side, text);
     setCompareDrafts((prev) => ({ ...prev, [side]: '' }));
@@ -479,6 +487,7 @@ export default function InspectorDrawer({ store }) {
   function handleCompareAddKeyDown(e, side) {
     e.stopPropagation();
     if (isImeComposing(e) || compareComposingRef.current) return;
+    if (e.key === 'Enter' && e.shiftKey) return; // Shift+Enter 插入换行
     if (e.key === 'Enter') {
       e.preventDefault();
       submitCompareAdd(side);
@@ -722,7 +731,7 @@ export default function InspectorDrawer({ store }) {
                                 className="insp-input compare-add-input"
                                 rows={1}
                                 value={compareDrafts[side]}
-                                placeholder={`添加一条到${colTitle}，回车确认`}
+                                placeholder={`添加一条到${colTitle}，回车确认，Shift+回车换行`}
                                 aria-label={`添加一条到${sideLabel}`}
                                 onChange={(e) => handleCompareAddChange(side, e.target.value)}
                                 onCompositionStart={() => {

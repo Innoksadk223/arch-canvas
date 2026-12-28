@@ -593,7 +593,7 @@ test('addCompareItem 支持追加、指定位置插入与左右栏；空文本�
   });
   assert.deepEqual(addCompareItem(base, 'right', '第一行\n第二行'), {
     detail: '甲 vs 乙',
-    details: ['左: a', '右: b', '右: 第一行 第二行'],
+    details: ['左: a', '右: b', '右: 第一行\n第二行'],
   });
 });
 
@@ -1079,6 +1079,30 @@ test('对照卡写回 details/detail 经 .arch.md 往返后仍可无损解析', 
   assert.equal(parsed2.nodes[0].detail, '乙 vs 甲');
   assert.deepEqual(parsed2.nodes[0].details, ['左: 路径二', '右: 路径一', '右: 路径一补充']);
   assert.deepEqual(parsed2.nodes[0].tags, ['形态:对照', '待确认']);
+});
+
+test('对照卡多行条目：编辑与 .arch.md 往返无损保留换行', () => {
+  const original = {
+    id: 'c2',
+    title: '多行对照',
+    detail: '方案 A vs 方案 B',
+    details: ['左: 第一行\n第二行', '左: 甲\n\n- 子项', '右: 单行'],
+    tags: ['形态:对照'],
+  };
+  const md = serializeArchMd({ title: '多行对照往返', desc: '', nodes: [original], edges: [] });
+  assert.ok(md.includes('  - 左: 第一行\n    | 第二行'), md);
+  const parsed = parseArchMd(md);
+  assert.deepEqual(parsed.nodes[0], original);
+  assert.equal(serializeArchMd(parsed), md);
+  const cols = parseCompareColumns(parsed.nodes[0]);
+  assert.deepEqual(cols.left, ['第一行\n第二行', '甲\n\n- 子项']);
+  assert.deepEqual(cols.right, ['单行']);
+  const updated = updateCompareItem(original, 'right', 0, '右一\n右二');
+  assert.deepEqual(updated.details, ['左: 第一行\n第二行', '左: 甲\n\n- 子项', '右: 右一\n右二']);
+  const reloaded = parseArchMd(serializeArchMd({ title: 'T', nodes: [{ ...original, ...updated }], edges: [] }));
+  const cols2 = parseCompareColumns(reloaded.nodes[0]);
+  assert.deepEqual(cols2.left, ['第一行\n第二行', '甲\n\n- 子项']);
+  assert.deepEqual(cols2.right, ['右一\n右二']);
 });
 
 test('手动改形态保留简介 / 要点 / 普通标签数据（切形态不丢内容）', () => {

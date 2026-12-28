@@ -170,34 +170,98 @@ function readTextStyle(el) {
     color: style.color || '#000000',
     letterSpacing: style.letterSpacing || 'normal',
     fontVariantNumeric: style.fontVariantNumeric || 'normal',
+    textDecorationLine: style.textDecorationLine || 'none',
   };
+}
+
+function isTransparentColor(value) {
+  const s = String(value || '').trim();
+  if (!s || s === 'transparent' || s === 'rgba(0, 0, 0, 0)' || s === 'rgb(0 0 0 / 0)') return true;
+  const m = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (m) {
+    const parts = m[1].split(/[,\s/]+/).filter(Boolean);
+    if (parts.length >= 4 && Number(parts[3]) === 0) return true;
+  }
+  return false;
+}
+
+/** 行内元素（高亮 mark / 行内 code / 删除线）的底色、边框与圆角 */
+function readInlineBoxStyle(el) {
+  if (!el) return { background: null, border: null, radius: 0 };
+  const style = getComputedStyle(el);
+  const background = isTransparentColor(style.backgroundColor) ? null : style.backgroundColor;
+  const bw = px(style.borderTopWidth, 0);
+  let border = null;
+  if (bw > 0 && style.borderTopStyle !== 'none' && !isTransparentColor(style.borderTopColor)) {
+    border = { width: bw, color: style.borderTopColor };
+  }
+  const radius = Math.max(0, px(style.borderRadius, 0) || px(style.borderTopLeftRadius, 0));
+  return { background, border, radius };
 }
 
 /**
  * 用 Range 逐字/逐码点测量，按行聚合出文字内容与行框（屏幕坐标）。
- * 支持自动换行与 pre-wrap 换行，也支持元素内嵌套 span（如要点/细节文本）。
+ * 支持自动换行与 pre-wrap 换行、嵌套标签（strong / em / mark / code / del / a）与
+ * 块级结构（标题 / 列表 / 引用 / 分割线）；同一行按计算样式拆成 runs，保证加粗、斜体、
+ * 删除线、颜色、高亮与代码底色在导出图里完整保留。
  */
 function collectScreenLines(el) {
   if (!el || typeof document.createTreeWalker !== 'function') return [];
   const lines = [];
-  let current = null;
+  let currentChars = null;
   let currentTop = 0;
   let currentThreshold = 2;
 
   const flush = () => {
-    if (!current) return;
-    const text = current.text.replace(/[\s\u00A0]+$/u, '').replace(/^[\s\u00A0]+/u, '');
-    if (text) {
-      lines.push({
-        text,
-        left: current.left,
-        right: current.right,
-        top: current.top,
-        bottom: current.bottom,
-        style: current.style,
-      });
+    if (!currentChars || !currentChars.length) {
+      currentChars = null;
+      return;
     }
-    current = null;
+    let start = 0;
+    let end = currentChars.length;
+    while (start < end && /^[\s\u00A0]$/u.test(currentChars[start].ch)) start += 1;
+    while (end > start && /^[\s\u00A0]$/u.test(currentChars[end - 1].ch)) end -= 1;
+    const visible = currentChars.slice(start, end);
+    if (visible.length) {
+      const text = visible.map((c) => c.ch).join('');
+      let left = Infinity;
+      let right = -Infinity;
+      let top = Infinity;
+      let bottom = -Infinity;
+      const runs = [];
+      let run = null;
+      for (const c of visible) {
+        left = Math.min(left, c.rect.left);
+        right = Math.max(right, c.rect.right);
+        top = Math.min(top, c.rect.top);
+        bottom = Math.max(bottom, c.rect.bottom);
+        if (!run || run.key !== c.key) {
+          if (run) runs.push(run);
+          run = {
+            key: c.key,
+            text: c.ch,
+            left: c.rect.left,
+            right: c.rect.right,
+            top: c.rect.top,
+            bottom: c.rect.bottom,
+            style: c.style,
+            background: c.box.background,
+            border: c.box.border,
+            radius: c.box.radius,
+          };
+        } else {
+          run.text += c.ch;
+          run.left = Math.min(run.left, c.rect.left);
+          run.right = Math.max(run.right, c.rect.right);
+          run.top = Math.min(run.top, c.rect.top);
+          run.bottom = Math.max(run.bottom, c.rect.bottom);
+        }
+      }
+      if (run) runs.push(run);
+      for (const r of runs) delete r.key;
+      lines.push({ text, left, right, top, bottom, style: visible[0].style, runs });
+    }
+    currentChars = null;
   };
 
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
@@ -215,6 +279,24 @@ function collectScreenLines(el) {
   while (node) {
     const parent = node.parentElement;
     const text = node.nodeValue || '';
+    const style = readTextStyle(parent || el);
+    const box =
+      parent && typeof parent.closest === 'function' && parent.closest('.card-md-check')
+        ? { background: null, border: null, radius: 0 }
+        : readInlineBoxStyle(parent || el);
+    const styleKey = [
+      style.fontFamily,
+      style.fontSize,
+      style.fontWeight,
+      style.fontStyle,
+      style.color,
+      style.letterSpacing,
+      style.fontVariantNumeric,
+      style.textDecorationLine,
+      box.background || '',
+      box.border ? `${box.border.width}|${box.border.color}` : '',
+      box.radius || 0,
+    ].join('|');
     let offset = 0;
     for (const ch of text) {
       const start = offset;
@@ -223,7 +305,6 @@ function collectScreenLines(el) {
         flush();
         continue;
       }
-      const isWhitespace = /^\s$/u.test(ch);
       let rect = null;
       try {
         const range = document.createRange();
@@ -232,37 +313,29 @@ function collectScreenLines(el) {
         const rects = range.getClientRects();
         if (rects && rects.length) rect = rects[0];
         if (!rect || (!rect.width && !rect.height)) {
-          const box = range.getBoundingClientRect();
-          if (box && (box.width > 0 || box.height > 0)) rect = box;
+          const boxRect = range.getBoundingClientRect();
+          if (boxRect && (boxRect.width > 0 || boxRect.height > 0)) rect = boxRect;
         }
       } catch {
         rect = null;
       }
       if (!rect) continue;
 
-      if (current && Math.abs(rect.top - currentTop) > currentThreshold) {
+      if (currentChars && Math.abs(rect.top - currentTop) > currentThreshold) {
         flush();
       }
-      if (!current) {
-        if (isWhitespace) continue;
-        current = {
-          text: '',
-          left: rect.left,
-          right: rect.right,
-          top: rect.top,
-          bottom: rect.bottom,
-          style: readTextStyle(parent || el),
-        };
+      if (!currentChars) {
+        currentChars = [];
         currentTop = rect.top;
         currentThreshold = Math.max(2, rect.height * 0.45);
       }
-      current.text += ch;
-      if (rect.width > 0) {
-        current.left = Math.min(current.left, rect.left);
-        current.right = Math.max(current.right, rect.right);
-      }
-      current.top = Math.min(current.top, rect.top);
-      current.bottom = Math.max(current.bottom, rect.bottom);
+      currentChars.push({
+        ch,
+        rect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+        style,
+        box,
+        key: styleKey,
+      });
     }
     node = walker.nextNode();
   }
@@ -270,18 +343,80 @@ function collectScreenLines(el) {
   return lines;
 }
 
-/** 把屏幕坐标行转换为画布世界坐标行（x 为左缘，centerY 为行框中线） */
+/** 把屏幕坐标行转换为画布世界坐标行（x 为左缘，centerY 为行框中线；runs 保留行内富文本分段） */
 function mapLinesToWorld(lines, mapPoint, zoom) {
   return lines.map((line) => {
     const center = mapPoint(line.left, (line.top + line.bottom) / 2);
+    const topPoint = mapPoint(line.left, line.top);
+    const bottomPoint = mapPoint(line.left, line.bottom);
     return {
       text: line.text,
       x: center.x,
       centerY: center.y,
       width: Math.max(0, (line.right - line.left) / zoom),
+      top: topPoint.y,
+      height: Math.max(0, bottomPoint.y - topPoint.y),
       style: line.style,
+      runs: (line.runs || []).map((run) => {
+        const runCenter = mapPoint((run.left + run.right) / 2, (run.top + run.bottom) / 2);
+        const runTop = mapPoint(run.left, run.top).y;
+        const runBottom = mapPoint(run.left, run.bottom).y;
+        return {
+          text: run.text,
+          x: mapPoint(run.left, (run.top + run.bottom) / 2).x,
+          centerY: runCenter.y,
+          width: Math.max(0, (run.right - run.left) / zoom),
+          top: runTop,
+          height: Math.max(0, runBottom - runTop),
+          style: run.style,
+          background: run.background,
+          border: run.border,
+          radius: run.radius,
+        };
+      }),
     };
   });
+}
+
+/** 采集卡片富文本里的装饰盒：引用左侧竖线、分割线、任务勾选框 */
+function collectMarkdownDecor(el, rectInCard) {
+  if (!el) return [];
+  const out = [];
+  for (const quoteEl of Array.from(el.querySelectorAll('.card-md-quote'))) {
+    const box = rectInCard(quoteEl);
+    const cs = getComputedStyle(quoteEl);
+    const bw = px(cs.borderLeftWidth, 0);
+    if (bw > 0 && cs.borderLeftStyle !== 'none') {
+      out.push({ kind: 'rect', x: box.x, y: box.y, width: bw, height: box.height, fill: cs.borderLeftColor || 'currentColor' });
+    }
+  }
+  for (const hrEl of Array.from(el.querySelectorAll('.card-md-hr'))) {
+    const box = rectInCard(hrEl);
+    const cs = getComputedStyle(hrEl);
+    const bw = px(cs.borderTopWidth, 0);
+    if (bw > 0 && cs.borderTopStyle !== 'none') {
+      out.push({ kind: 'rect', x: box.x, y: box.y, width: box.width, height: bw, fill: cs.borderTopColor || 'currentColor' });
+    }
+  }
+  for (const checkEl of Array.from(el.querySelectorAll('.card-md-check'))) {
+    const box = rectInCard(checkEl);
+    const cs = getComputedStyle(checkEl);
+    const bw = px(cs.borderTopWidth, 0);
+    const fill = isTransparentColor(cs.backgroundColor) ? 'none' : cs.backgroundColor;
+    const stroke = bw > 0 && cs.borderTopStyle !== 'none' ? cs.borderTopColor : null;
+    out.push({
+      kind: 'box',
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      radius: resolveRadius(cs.borderRadius, box.width, box.height),
+      fill,
+      stroke,
+      strokeWidth: bw,
+    });
+  }
+  return out;
 }
 
 /* ---------- DOM 采集 ---------- */
@@ -442,8 +577,10 @@ function collectSnapshot(root) {
 
     const descEl = card.querySelector('.node-desc');
     let descLines = [];
+    let descDecor = [];
     if (descEl && !descEl.classList.contains('is-empty')) {
       descLines = linesInCard(descEl);
+      descDecor = collectMarkdownDecor(descEl, rectInCard);
     }
 
     const tags = [];
@@ -531,6 +668,7 @@ function collectSnapshot(root) {
           box: pointBox,
           noLines: noEl ? linesInCard(noEl) : [],
           textLines,
+          decor: collectMarkdownDecor(textEl, rectInCard),
           answerDot,
         });
       }
@@ -597,7 +735,7 @@ function collectSnapshot(root) {
             const textEl = itemEl.querySelector('.node-point-text');
             if (!textEl) continue;
             const textLines = linesInCard(textEl);
-            if (textLines.length) items.push({ textLines });
+            if (textLines.length) items.push({ textLines, decor: collectMarkdownDecor(textEl, rectInCard) });
           }
           columns.push({ side, head, items, dividers });
         }
@@ -622,6 +760,7 @@ function collectSnapshot(root) {
       titleLines,
       titleStrike,
       descLines,
+      descDecor,
       taskCheck,
       questionMark,
       questionInner,
@@ -713,7 +852,11 @@ function collectSnapshot(root) {
     const textEl = pillEl.querySelector('.edge-label-text') || pillEl;
     let textLines = mapLinesToWorld(collectScreenLines(textEl), mapViewportPoint, zoom);
     if (selected) {
-      textLines = textLines.map((line) => ({ ...line, style: { ...line.style, color: tokens.ink2 } }));
+      textLines = textLines.map((line) => ({
+        ...line,
+        style: { ...line.style, color: tokens.ink2 },
+        runs: (line.runs || []).map((run) => ({ ...run, style: { ...run.style, color: tokens.ink2 } })),
+      }));
     }
 
     const countEl = pillEl.querySelector('.edge-label-count');
@@ -723,7 +866,11 @@ function collectSnapshot(root) {
       const countStyle = getComputedStyle(countEl);
       let countLines = mapLinesToWorld(collectScreenLines(countEl), mapViewportPoint, zoom);
       if (selected) {
-        countLines = countLines.map((line) => ({ ...line, style: { ...line.style, color: tokens.accent } }));
+        countLines = countLines.map((line) => ({
+          ...line,
+          style: { ...line.style, color: tokens.accent },
+          runs: (line.runs || []).map((run) => ({ ...run, style: { ...run.style, color: tokens.accent } })),
+        }));
       }
       count = {
         ...countBox,
@@ -787,11 +934,10 @@ function collectSnapshot(root) {
 
 /* ---------- 原生 SVG 生成 ---------- */
 
-function renderTextLine(line) {
-  const style = line.style || {};
+function renderTextElement({ x, centerY, style = {}, text }) {
   const attrs = [
-    `x="${fmt(line.x)}"`,
-    `y="${fmt(line.centerY)}"`,
+    `x="${fmt(x)}"`,
+    `y="${fmt(centerY)}"`,
     'dominant-baseline="central"',
     `font-family="${escapeAttr(style.fontFamily || 'sans-serif')}"`,
     `font-size="${fmt(style.fontSize || 12)}"`,
@@ -806,7 +952,62 @@ function renderTextLine(line) {
   }
   attrs.push(`fill="${escapeAttr(style.color || '#000000')}"`);
   attrs.push('xml:space="preserve"');
-  return `<text ${attrs.join(' ')}>${escapeText(line.text)}</text>`;
+  return `<text ${attrs.join(' ')}>${escapeText(text)}</text>`;
+}
+
+function renderTextLine(line, options = {}) {
+  const runs = Array.isArray(line.runs) ? line.runs : null;
+  if (!runs || !runs.length) {
+    return renderTextElement({ x: line.x, centerY: line.centerY, style: line.style, text: line.text });
+  }
+  const parts = [];
+  for (const run of runs) {
+    if (run.background || run.border) {
+      const padX = run.border ? 2 : 1;
+      const padY = 1;
+      const rx = Math.max(1, run.radius || (run.border ? 3 : 2));
+      const rectAttrs = `x="${fmt(run.x - padX)}" y="${fmt((run.top ?? run.centerY - 7) - padY)}" width="${fmt(Math.max(0, run.width + padX * 2))}" height="${fmt(Math.max(0, (run.height ?? 14) + padY * 2))}" rx="${fmt(rx)}"`;
+      if (run.background) {
+        parts.push(`<rect class="arch-export-md-bg" ${rectAttrs} fill="${escapeAttr(run.background)}"/>`);
+      }
+      if (run.border) {
+        parts.push(
+          `<rect class="arch-export-md-border" ${rectAttrs} fill="none" stroke="${escapeAttr(run.border.color)}" stroke-width="${fmt(run.border.width || 1)}"/>`,
+        );
+      }
+    }
+    parts.push(renderTextElement({ x: run.x, centerY: run.centerY, style: run.style, text: run.text }));
+    if (
+      !options.skipDecoration &&
+      run.style &&
+      String(run.style.textDecorationLine || '').includes('line-through')
+    ) {
+      const y = run.centerY + 0.5;
+      parts.push(
+        `<line class="arch-export-strike" x1="${fmt(run.x)}" y1="${fmt(y)}" x2="${fmt(run.x + run.width)}" y2="${fmt(y)}" stroke="${escapeAttr(run.style.color || '#000000')}" stroke-width="1"/>`,
+      );
+    }
+  }
+  return parts.join('');
+}
+
+/** 导出卡片富文本里的结构性装饰（引用竖线 / 分割线 / 任务勾框） */
+function renderMarkdownDecor(decor) {
+  if (!Array.isArray(decor) || !decor.length) return '';
+  const parts = [];
+  for (const d of decor) {
+    if (d.kind === 'rect') {
+      parts.push(
+        `<rect class="arch-export-md-decor" x="${fmt(d.x)}" y="${fmt(d.y)}" width="${fmt(d.width)}" height="${fmt(d.height)}" fill="${escapeAttr(d.fill)}"/>`,
+      );
+    } else if (d.kind === 'box') {
+      const strokeAttr = d.stroke ? ` stroke="${escapeAttr(d.stroke)}" stroke-width="${fmt(d.strokeWidth || 1)}"` : '';
+      parts.push(
+        `<rect class="arch-export-md-decor" x="${fmt(d.x)}" y="${fmt(d.y)}" width="${fmt(d.width)}" height="${fmt(d.height)}" rx="${fmt(d.radius || 0)}" fill="${escapeAttr(d.fill)}"${strokeAttr}/>`,
+      );
+    }
+  }
+  return parts.join('');
 }
 
 /* 与 Icons.jsx 同源的线条图标路径（24×24 / 1.75px 描边），直接以内联矢量写入导出 SVG，避免 foreignObject */
@@ -894,7 +1095,7 @@ function renderNode(node, tokens) {
     parts.push(renderExportIcon('question', node.questionMark.box, node.questionMark.color, 'arch-export-question-mark'));
   }
 
-  for (const line of node.titleLines) parts.push(renderTextLine(line));
+  for (const line of node.titleLines) parts.push(renderTextLine(line, { skipDecoration: true }));
   if (node.titleStrike && node.titleLines.length) {
     for (const line of node.titleLines) {
       parts.push(
@@ -902,6 +1103,7 @@ function renderNode(node, tokens) {
       );
     }
   }
+  if (node.descDecor && node.descDecor.length) parts.push(renderMarkdownDecor(node.descDecor));
   for (const line of node.descLines) parts.push(renderTextLine(line));
 
   if (node.compare) {
@@ -928,6 +1130,7 @@ function renderNode(node, tokens) {
         );
       }
       for (const item of col.items) {
+        if (item.decor && item.decor.length) colParts.push(renderMarkdownDecor(item.decor));
         for (const line of item.textLines) colParts.push(renderTextLine(line));
       }
       cp.push(`<g class="arch-export-compare-col" data-side="${escapeAttr(col.side)}">${colParts.join('')}</g>`);
@@ -951,7 +1154,12 @@ function renderNode(node, tokens) {
             return `<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(r + 3)}" fill="${escapeAttr(tokens.okSoft)}"/><circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(r)}" fill="${escapeAttr(point.answerDot.fill)}"/>`;
           })()
         : '';
-      const lines = [...point.noLines.map(renderTextLine), dot, ...point.textLines.map(renderTextLine)].join('');
+      const lines = [
+        ...point.noLines.map((line) => renderTextLine(line)),
+        dot,
+        renderMarkdownDecor(point.decor),
+        ...point.textLines.map((line) => renderTextLine(line)),
+      ].join('');
       pointsParts.push(`<g class="arch-export-point">${lines}</g>`);
     }
     parts.push(`<g class="arch-export-points" data-layout="${escapeAttr(node.points.layout)}">${pointsParts.join('')}</g>`);

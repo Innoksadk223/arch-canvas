@@ -42,6 +42,29 @@ function oneLine(value) {
     .trim();
 }
 
+/**
+ * 规范化卡片正文 / 要点文本，允许保留真正的多行：
+ * - 统一 \r\n → \n，去除每行尾空白与首尾空白行，保留段内换行与段落间空行；
+ * - 单行内容沿用 oneLine 口径（折叠空白并 trim），与既有单行数据 100% 兼容。
+ * 首行缩进会与解析器 trim 首行保持一致，续行缩进原样保留。
+ */
+export function normalizeDetailText(value) {
+  const raw = String(value ?? '');
+  if (!raw) return '';
+  const unified = raw.replace(/\r\n?/g, '\n');
+  if (!unified.includes('\n')) return unified.replace(/\s+/g, ' ').trim();
+  const lines = unified.split('\n').map((line) => line.replace(/[ \t]+$/g, ''));
+  let start = 0;
+  let end = lines.length;
+  while (start < end && !lines[start].trim()) start += 1;
+  while (end > start && !lines[end - 1].trim()) end -= 1;
+  if (start >= end) return '';
+  const kept = lines.slice(start, end);
+  kept[0] = kept[0].replace(/^[ \t]+/, '');
+  kept[kept.length - 1] = kept[kept.length - 1].replace(/[ \t]+$/, '');
+  return kept.join('\n');
+}
+
 // 标签规范（与前端 validateTagInput 一致）：非空、不含空白、不含 #、不含 |
 const TAG_FORBIDDEN_RE = /[\s#|]/;
 // 行尾标签：空白分隔的 `#标签`，标签体内不允许空白、#、|
@@ -139,11 +162,11 @@ export function normalizeNodes(raw) {
     // 注意：不在标题/简介正文里重新抽取 `#xxx`（否则 `议题 #1 | 说明` 会把标题里的 #1 误转成标签）；
     // 行尾标签已由 parseArchMd 解析到 tags 中。
     const title = oneLine(item.title ?? data.title ?? item.label ?? data.label).replace(/\|/g, '｜') || '未命名节点';
-    const detail = oneLine(item.detail ?? data.detail ?? data.desc ?? '');
+    const detail = normalizeDetailText(item.detail ?? data.detail ?? data.desc ?? '');
     const rawDetails = item.details ?? data.details ?? [];
     const details = [];
     for (const d of Array.isArray(rawDetails) ? rawDetails : []) {
-      const text = oneLine(typeof d === 'object' && d ? d.text ?? d.content ?? '' : d);
+      const text = normalizeDetailText(typeof d === 'object' && d ? d.text ?? d.content ?? '' : d);
       // 保留详情原序与重复项，避免结构化保存静默删减用户内容
       if (text) details.push(text);
     }
@@ -283,6 +306,8 @@ export function parseArchMd(text) {
   const edgeSeen = new Set();
   let section = ''; // '' | 'nodes' | 'edges' | 'other'
   let lastNode = null;
+  // 多行续行目标：`  |` 续节点简介，`    |` 续上一条要点（对照卡条目也是 details 要点）
+  let lastCont = null; // { kind: 'detail', node } | { kind: 'point', node, index }
   // Markdown 围栏代码块（``` 或 ~~~）内的内容不是 DSL，整段跳过
   let fence = null; // { char: '`' | '~', length: number }
 
@@ -294,15 +319,43 @@ export function parseArchMd(text) {
       if (close && close[1][0] === fence.char && close[1].length >= fence.length) {
         fence = null;
         lastNode = null;
+        lastCont = null;
       }
       continue;
     }
-    if (!line.trim()) continue;
+
+    // 多行续行：必须在空行/标题/要点解析之前处理，且仅当紧邻的上一项是节点或要点。
+    // 续行内容按原文拼接（不做转义与标签提取），保证 Markdown 片段与反斜杠无损往返。
+    if (lastCont && section !== 'edges') {
+      let cont = null;
+      if (lastCont.kind === 'detail') {
+        const m = line.match(/^ {2}\|(?: (.*))?$/);
+        if (m) cont = m[1] ?? '';
+      } else {
+        const m = line.match(/^ {4}\|(?: (.*))?$/);
+        if (m) cont = m[1] ?? '';
+      }
+      if (cont !== null) {
+        if (lastCont.kind === 'detail') {
+          lastCont.node.detail += `\n${cont}`;
+        } else {
+          const arr = lastCont.node.details;
+          arr[lastCont.index] = `${arr[lastCont.index]}\n${cont}`;
+        }
+        continue;
+      }
+    }
+
+    if (!line.trim()) {
+      lastCont = null;
+      continue;
+    }
 
     const fenceOpen = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
     if (fenceOpen) {
       fence = { char: fenceOpen[1][0], length: fenceOpen[1].length };
       lastNode = null;
+      lastCont = null;
       continue;
     }
 
@@ -314,12 +367,14 @@ export function parseArchMd(text) {
       else if (/节点|node/i.test(heading)) section = 'nodes';
       else section = 'other';
       lastNode = null;
+      lastCont = null;
       continue;
     }
 
     // 一级标题：# 标题（排除 ## 与 #标签）
     if (section === '' && /^#\s+/.test(line)) {
       if (!title) title = line.replace(/^#\s+/, '').trim();
+      lastCont = null;
       continue;
     }
 
@@ -327,13 +382,17 @@ export function parseArchMd(text) {
     if (section === '' && /^>\s?/.test(line)) {
       const d = line.replace(/^>\s?/, '').trim();
       if (d) desc = desc ? `${desc} ${d}` : d;
+      lastCont = null;
       continue;
     }
 
     // 缩进详情：附着到上一个节点
     if (lastNode && /^(\s{2,}|\t)/.test(line) && section !== 'edges') {
       const item = line.replace(/^\s+/, '').replace(/^[-*+]\s+/, '').trim();
-      if (item) lastNode.details.push(item);
+      if (item) {
+        lastNode.details.push(item);
+        lastCont = { kind: 'point', node: lastNode, index: lastNode.details.length - 1 };
+      }
       continue;
     }
 
@@ -349,23 +408,26 @@ export function parseArchMd(text) {
       if (nodeMap.has(id)) {
         // 重复 id：忽略，保留首次定义
         lastNode = nodeMap.get(id);
+        lastCont = { kind: 'detail', node: lastNode };
         continue;
       }
       const node = {
         id,
         title: unescapeDslText(oneLine(titlePart)) || '未命名节点',
-        detail: unescapeDslText(oneLine(detailPart)),
+        detail: normalizeDetailText(unescapeDslText(detailPart)),
         details: [],
         tags,
       };
       nodes.push(node);
       nodeMap.set(id, node);
       lastNode = node;
+      lastCont = { kind: 'detail', node };
       continue;
     }
 
     // 连线行：支持 -> 与 →，支持 : 或 ： 标签；未知二级标题段内的箭头行忽略
     if ((line.includes('->') || line.includes('→')) && section !== 'other') {
+      lastCont = null;
       let left = line;
       let label = '';
       const colon = line.search(/[:：]/);
@@ -395,11 +457,19 @@ export function parseArchMd(text) {
         }
       }
       lastNode = null;
+      lastCont = null;
       continue;
     }
 
     // 未知行：忽略
     lastNode = null;
+    lastCont = null;
+  }
+
+  // 续行拼接完成后统一规范化：多行保留段内换行与空行，单行要点保持既有解析口径（不改内部空白）
+  for (const node of nodes) {
+    node.detail = normalizeDetailText(node.detail);
+    node.details = node.details.map((d) => (d.includes('\n') ? normalizeDetailText(d) : d));
   }
 
   return {
@@ -510,17 +580,29 @@ export function serializeArchMd(board) {
   out.push('', '## 节点');
   for (const n of nodes) {
     const title = escapeDslBackslashes(n.title);
-    const detail = escapeDslDetail(n.detail);
+    const detailLines = n.detail ? n.detail.split('\n') : [];
     let line = `- [${n.id}] ${title}`;
-    if (detail) {
-      line += ` | ${detail}`;
+    if (detailLines.length > 0) {
+      // 单行与现行格式完全一致；多行首行留在节点行（仍走既有转义），续行走 `  | 续行`
+      line += ` | ${escapeDslDetail(detailLines[0])}`;
     } else if (TRAILING_TAG_RE.test(title)) {
       // 标题末尾形似 `#标签` 时补一个空简介分隔符，防止回读时标题里的 `#xxx` 被当成行尾标签
       line += ' |';
     }
     for (const tag of n.tags) line += ` #${tag}`;
     out.push(line);
-    for (const d of n.details) out.push(`  - ${d}`);
+    for (let i = 1; i < detailLines.length; i += 1) {
+      const cont = detailLines[i];
+      out.push(cont ? `  | ${cont}` : '  |');
+    }
+    for (const d of n.details) {
+      const dLines = String(d).split('\n');
+      out.push(`  - ${dLines[0]}`);
+      for (let i = 1; i < dLines.length; i += 1) {
+        const cont = dLines[i];
+        out.push(cont ? `    | ${cont}` : '    |');
+      }
+    }
   }
   if (edges.length) {
     out.push('', '## 连线');

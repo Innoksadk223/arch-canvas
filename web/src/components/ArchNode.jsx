@@ -1,9 +1,17 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { isImeComposing } from '../utils/dom.js';
+import { normalizeDetailText } from '../utils/archDsl.js';
 import { resolveCard } from '../utils/cardTypes.js';
+import {
+  getSelectionFormatState,
+  toggleInlineFormat,
+  toggleLineFormat,
+} from '../utils/cardMarkdown.js';
 import AutoGrowTextarea from './AutoGrowTextarea.jsx';
 import CardMenu from './CardMenu.jsx';
+import CardRichText from './CardRichText.jsx';
+import SelectionFormatToolbar from './SelectionFormatToolbar.jsx';
 import {
   BranchDownIcon,
   CloseIcon,
@@ -32,9 +40,14 @@ function isAnswerText(text) {
   return ANSWER_PREFIX_RE.test(String(text ?? ''));
 }
 
-/** 单条卡面字段只存一行：键入/粘贴时把硬换行折成空格，软折行只由排版产生，不写入数据 */
+/** 标题保持单行：键入/粘贴时把硬换行折成空格 */
 function singleLineText(raw) {
   return String(raw ?? '').replace(/[\r\n]+/g, ' ');
+}
+
+/** 编辑框文本值：保留 \n（统一 CRLF → LF），不再压扁多行 */
+function multilineText(raw) {
+  return String(raw ?? '').replace(/\r\n?/g, '\n');
 }
 
 /**
@@ -144,10 +157,12 @@ export default function ArchNode({ id, data }) {
   const [compareEdit, setCompareEdit] = useState(null); // { side: 'left'|'right', index, insertAt, isNew }
   const [checkPop, setCheckPop] = useState(false);
   const [morphSeq, setMorphSeq] = useState(0);
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
   const composingRef = useRef(false);
   const editingRef = useRef(null);
   const inputRef = useRef(null);
   const pendingCaretRef = useRef(null);
+  const pendingSelectionRef = useRef(null);
   const moreBtnRef = useRef(null);
   const lastFocusKeyRef = useRef(null);
   const lastEditableClickRef = useRef({ key: null, at: 0 });
@@ -299,6 +314,31 @@ export default function ArchNode({ id, data }) {
     compareEdit?.isNew,
   ]);
 
+  // 格式化操作后恢复精确的新选区（等 React 把新 value 提交给 textarea 再落选区）
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    const pending = pendingSelectionRef.current;
+    if (!el || !pending) return;
+    pendingSelectionRef.current = null;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      /* 忽略 */
+    }
+    try {
+      el.setSelectionRange(pending.start, pending.end);
+    } catch {
+      /* 忽略 */
+    }
+    syncSelection(el);
+  }, [draft]);
+
+  // 编辑中内容变化（Shift+Enter 换行、粘贴多行）时同步卡片外框与连线锤点
+  useEffect(() => {
+    if (!editing) return;
+    updateNodeInternals(id);
+  }, [id, editing, draft, updateNodeInternals]);
+
   // 任务完成态变化（卡面点击或抽屉开关）时触发一次弹簧 pop
   const prevDoneRef = useRef(info.taskDone);
   const popTimerRef = useRef(null);
@@ -344,6 +384,26 @@ export default function ArchNode({ id, data }) {
     }
   }
 
+  /** 点击富文本 DOM 时不再做不准确的字符偏移定位，平滑聚焦到末尾；纯单行文本仍按点击位置落光标 */
+  function caretFromClick(target, sourceText, event) {
+    if (!event || !target) return null;
+    if (!sourceText) return 0;
+    if (typeof target.querySelector === 'function' && target.querySelector('[data-card-md]')) return null;
+    return getTextOffsetFromPoint(target, event.clientX, event.clientY);
+  }
+
+  function resetSelection() {
+    pendingSelectionRef.current = null;
+    setSelection({ start: 0, end: 0 });
+  }
+
+  function syncSelection(el) {
+    if (!el) return;
+    const start = typeof el.selectionStart === 'number' ? el.selectionStart : 0;
+    const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : start;
+    setSelection((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }
+
   function beginEdit(field, event) {
     if (isPanModeRef.current) return;
     if (event) {
@@ -353,14 +413,10 @@ export default function ArchNode({ id, data }) {
     if (editingRef.current) return;
     const sourceText = field === 'title' ? title : detail;
     const target = event?.currentTarget;
-    pendingCaretRef.current =
-      event && target
-        ? sourceText
-          ? getTextOffsetFromPoint(target, event.clientX, event.clientY)
-          : 0
-        : null;
+    pendingCaretRef.current = caretFromClick(target, sourceText, event);
     editingRef.current = { field };
     composingRef.current = false;
+    resetSelection();
     setDraft(field === 'title' ? title : detail);
     setPointEdit(null);
     setCompareEdit(null);
@@ -371,17 +427,18 @@ export default function ArchNode({ id, data }) {
   function finishEdit(commit) {
     const field = editingRef.current?.field;
     if (!field || field === 'point' || field === 'compare') return;
-    let next = String(draft ?? '').replace(/[\r\n]+/g, ' ');
     const prev = field === 'title' ? title : detail;
+    let next;
     if (field === 'title') {
-      next = next.trim();
+      next = singleLineText(draft).trim();
       if (!next) next = prev; // 标题不允许清空，空值自动还原
     } else {
-      next = next.trim();
+      next = normalizeDetailText(draft);
     }
     editingRef.current = null;
     composingRef.current = false;
     pendingCaretRef.current = null;
+    resetSelection();
     setEditing(null);
     setPointEdit(null);
     setCompareEdit(null);
@@ -391,10 +448,58 @@ export default function ArchNode({ id, data }) {
     }
   }
 
+  // 编辑态应用行内 / 行级格式（按钮与快捷键共用）
+  function applyFormat(kind) {
+    const el = inputRef.current;
+    if (!el) return;
+    const value = String(draft ?? '');
+    const start = typeof el.selectionStart === 'number' ? el.selectionStart : value.length;
+    const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : start;
+    const isLineFormat = kind === 'heading' || kind === 'list' || kind === 'quote';
+    const result = isLineFormat
+      ? toggleLineFormat(value, start, end, kind)
+      : toggleInlineFormat(value, start, end, kind);
+    if (result.value === value && result.start === start && result.end === end) return;
+    pendingSelectionRef.current = { start: result.start, end: result.end };
+    setDraft(result.value);
+  }
+
+  /** 编辑快捷键：⌘/Ctrl+B 加粗、I 斜体、E 行内代码、Shift+H 高亮、Shift+X 删除线 */
+  function handleFormatShortcut(e, field) {
+    const mod = e.metaKey || e.ctrlKey;
+    if (!mod || e.altKey) return false;
+    if (field !== 'detail' && field !== 'point' && field !== 'compare') return false;
+    const key = String(e.key || '').toLowerCase();
+    let kind = null;
+    if (!e.shiftKey) {
+      if (key === 'b') kind = 'bold';
+      else if (key === 'i') kind = 'italic';
+      else if (key === 'e') kind = 'code';
+    } else {
+      if (key === 'h') kind = 'highlight';
+      else if (key === 'x') kind = 'strike';
+    }
+    if (!kind) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    applyFormat(kind);
+    return true;
+  }
+
   function handleKeyDown(e) {
     e.stopPropagation();
     if (isImeComposing(e) || composingRef.current) return; // 中文输入法选词回车不提交
+    const field = editingRef.current?.field;
+    if (field !== 'title' && handleFormatShortcut(e, field)) return;
     if (e.key === 'Enter') {
+      // Shift+Enter 在简介里插入换行；普通 Enter 提交保存
+      if (field !== 'title' && e.shiftKey) {
+        requestAnimationFrame(() => {
+          if (inputRef.current) syncSelection(inputRef.current);
+          updateNodeInternals(id);
+        });
+        return;
+      }
       e.preventDefault();
       finishEdit(true);
     } else if (e.key === 'Escape') {
@@ -438,6 +543,7 @@ export default function ArchNode({ id, data }) {
   function startPointSession(session, draftValue) {
     editingRef.current = { field: 'point', ...session };
     composingRef.current = false;
+    resetSelection();
     setDraft(draftValue);
     setCompareEdit(null);
     setPointEdit(session);
@@ -449,6 +555,7 @@ export default function ArchNode({ id, data }) {
     editingRef.current = null;
     composingRef.current = false;
     pendingCaretRef.current = null;
+    resetSelection();
     setEditing(null);
     setPointEdit(null);
     onEndEdit?.();
@@ -463,12 +570,7 @@ export default function ArchNode({ id, data }) {
     if (editingRef.current) return;
     const sourceText = String(details[index] ?? '');
     const target = event?.currentTarget;
-    pendingCaretRef.current =
-      event && target
-        ? sourceText
-          ? getTextOffsetFromPoint(target, event.clientX, event.clientY)
-          : 0
-        : null;
+    pendingCaretRef.current = caretFromClick(target, sourceText, event);
     onStartEdit?.();
     startPointSession({ index, insertAt: null, isNew: false }, sourceText);
   }
@@ -493,7 +595,7 @@ export default function ArchNode({ id, data }) {
     const ref = editingRef.current;
     if (!ref || ref.field !== 'point') return;
     const base = Array.isArray(details) ? details : [];
-    const next = String(draft ?? '').replace(/[\r\n]+/g, ' ').trim();
+    const next = normalizeDetailText(draft);
     const horizontal = form === 'points' && displayLayout === 'horizontal';
     const nonEmptyCount = base.filter((d) => String(d ?? '').trim()).length;
 
@@ -547,7 +649,15 @@ export default function ArchNode({ id, data }) {
     e.stopPropagation();
     if (isImeComposing(e) || composingRef.current) return;
     if (!isEditingRow(row)) return;
+    if (handleFormatShortcut(e, 'point')) return;
     if (e.key === 'Enter') {
+      if (e.shiftKey) {
+        requestAnimationFrame(() => {
+          if (inputRef.current) syncSelection(inputRef.current);
+          updateNodeInternals(id);
+        });
+        return;
+      }
       e.preventDefault();
       submitPoint(true, { advance: true });
     } else if (e.key === 'Escape') {
@@ -604,6 +714,7 @@ export default function ArchNode({ id, data }) {
   function startCompareSession(session, draftValue) {
     editingRef.current = { field: 'compare', ...session };
     composingRef.current = false;
+    resetSelection();
     setDraft(draftValue);
     setPointEdit(null);
     setCompareEdit(session);
@@ -615,6 +726,7 @@ export default function ArchNode({ id, data }) {
     editingRef.current = null;
     composingRef.current = false;
     pendingCaretRef.current = null;
+    resetSelection();
     setEditing(null);
     setCompareEdit(null);
     onEndEdit?.();
@@ -630,12 +742,7 @@ export default function ArchNode({ id, data }) {
     const cols = info.compare || { left: [], right: [] };
     const value = String(cols[side]?.[index] ?? '');
     const target = event?.currentTarget;
-    pendingCaretRef.current =
-      event && target
-        ? value
-          ? getTextOffsetFromPoint(target, event.clientX, event.clientY)
-          : 0
-        : null;
+    pendingCaretRef.current = caretFromClick(target, value, event);
     onStartEdit?.();
     startCompareSession({ side, index, insertAt: null, isNew: false }, value);
   }
@@ -663,7 +770,7 @@ export default function ArchNode({ id, data }) {
     const ref = editingRef.current;
     if (!ref || ref.field !== 'compare') return;
     const side = ref.side;
-    const next = String(draft ?? '').replace(/[\r\n]+/g, ' ').trim();
+    const next = normalizeDetailText(draft);
     const cols = info.compare || { left: [], right: [] };
     const base = Array.isArray(cols[side]) ? cols[side] : [];
 
@@ -705,7 +812,15 @@ export default function ArchNode({ id, data }) {
     e.stopPropagation();
     if (isImeComposing(e) || composingRef.current) return;
     if (!isEditingCompareRow(row)) return;
+    if (handleFormatShortcut(e, 'compare')) return;
     if (e.key === 'Enter') {
+      if (e.shiftKey) {
+        requestAnimationFrame(() => {
+          if (inputRef.current) syncSelection(inputRef.current);
+          updateNodeInternals(id);
+        });
+        return;
+      }
       e.preventDefault();
       submitCompareItem(true, { advance: true });
     } else if (e.key === 'Escape') {
@@ -737,6 +852,12 @@ export default function ArchNode({ id, data }) {
   const shownTitle = title || '未命名节点';
   const shownTags = visibleTags.slice(0, 3);
   const extraTags = visibleTags.length - shownTags.length;
+  const canFormatField = editing === 'detail' || editing === 'point' || editing === 'compare';
+  const toolbarOpen = canFormatField && selection.end > selection.start && !isPanMode;
+  const formatState = useMemo(
+    () => (toolbarOpen ? getSelectionFormatState(draft, selection.start, selection.end) : {}),
+    [toolbarOpen, draft, selection.start, selection.end],
+  );
 
   function renderTitle() {
     if (editing === 'title') {
@@ -795,14 +916,20 @@ export default function ArchNode({ id, data }) {
           value={draft}
           aria-label={form === 'compare' ? '编辑对照卡简介' : '编辑卡片简介'}
           placeholder="一句话说明这张卡片要做什么"
-          onChange={(e) => setDraft(singleLineText(e.target.value))}
+          onChange={(e) => {
+            setDraft(multilineText(e.target.value));
+            syncSelection(e.currentTarget);
+          }}
           onCompositionStart={() => {
             composingRef.current = true;
           }}
           onCompositionEnd={(e) => {
             composingRef.current = false;
-            setDraft(singleLineText(e.currentTarget.value));
+            setDraft(multilineText(e.currentTarget.value));
           }}
+          onSelect={(e) => syncSelection(e.currentTarget)}
+          onKeyUp={(e) => syncSelection(e.currentTarget)}
+          onMouseUp={(e) => syncSelection(e.currentTarget)}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
           onMouseDown={(e) => e.stopPropagation()}
@@ -813,13 +940,13 @@ export default function ArchNode({ id, data }) {
     }
     const empty = !String(value ?? '').trim();
     return (
-      <p
+      <div
         className={`node-desc ${dragClass} ${empty ? 'is-empty' : ''}`.trim()}
         onClick={(e) => handleEditableClick(e, 'detail', (ev) => beginEdit('detail', ev))}
         onDoubleClick={(e) => beginEdit('detail', e)}
       >
-        {empty ? <span className="node-desc-placeholder">双击添加一句话简介</span> : value}
-      </p>
+        {empty ? <span className="node-desc-placeholder">双击添加一句话简介</span> : <CardRichText text={value} />}
+      </div>
     );
   }
 
@@ -851,14 +978,20 @@ export default function ArchNode({ id, data }) {
                   ? '输入追问或线索，回车继续下一条'
                   : `输入${pointUnit}，回车继续下一条`
             }
-            onChange={(e) => setDraft(singleLineText(e.target.value))}
+            onChange={(e) => {
+              setDraft(multilineText(e.target.value));
+              syncSelection(e.currentTarget);
+            }}
             onCompositionStart={() => {
               composingRef.current = true;
             }}
             onCompositionEnd={(e) => {
               composingRef.current = false;
-              setDraft(singleLineText(e.currentTarget.value));
+              setDraft(multilineText(e.currentTarget.value));
             }}
+            onSelect={(e) => syncSelection(e.currentTarget)}
+            onKeyUp={(e) => syncSelection(e.currentTarget)}
+            onMouseUp={(e) => syncSelection(e.currentTarget)}
             onKeyDown={(e) => handlePointKeyDown(e, row)}
             onBlur={() => handlePointBlur(row)}
             onMouseDown={(e) => e.stopPropagation()}
@@ -866,13 +999,13 @@ export default function ArchNode({ id, data }) {
             onDoubleClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <span
+          <div
             className={`node-point-text ${dragClass}`.trim()}
             onClick={(e) => handleEditableClick(e, `point:${row.index}`, (ev) => beginPointEdit(row.index, ev))}
             onDoubleClick={(e) => beginPointEdit(row.index, e)}
           >
-            {row.text}
-          </span>
+            <CardRichText text={row.text} />
+          </div>
         )}
         {!rowEditing && (
           <button
@@ -935,14 +1068,20 @@ export default function ArchNode({ id, data }) {
             value={draft}
             aria-label={`编辑${sideLabel}第 ${row.number} 条`}
             placeholder={`输入内容，回车继续下一条`}
-            onChange={(e) => setDraft(singleLineText(e.target.value))}
+            onChange={(e) => {
+              setDraft(multilineText(e.target.value));
+              syncSelection(e.currentTarget);
+            }}
             onCompositionStart={() => {
               composingRef.current = true;
             }}
             onCompositionEnd={(e) => {
               composingRef.current = false;
-              setDraft(singleLineText(e.currentTarget.value));
+              setDraft(multilineText(e.currentTarget.value));
             }}
+            onSelect={(e) => syncSelection(e.currentTarget)}
+            onKeyUp={(e) => syncSelection(e.currentTarget)}
+            onMouseUp={(e) => syncSelection(e.currentTarget)}
             onKeyDown={(e) => handleCompareKeyDown(e, row)}
             onBlur={() => handleCompareBlur(row)}
             onMouseDown={(e) => e.stopPropagation()}
@@ -950,15 +1089,15 @@ export default function ArchNode({ id, data }) {
             onDoubleClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <span
+          <div
             className={`node-point-text ${dragClass}`.trim()}
             onClick={(e) =>
               handleEditableClick(e, `compare:${row.side}:${row.index}`, (ev) => beginCompareEdit(row.side, row.index, ev))
             }
             onDoubleClick={(e) => beginCompareEdit(row.side, row.index, e)}
           >
-            {row.text}
-          </span>
+            <CardRichText text={row.text} />
+          </div>
         )}
         {!rowEditing && (
           <button
@@ -1264,6 +1403,13 @@ export default function ArchNode({ id, data }) {
         onEditCompareHeaders={onEditCompareHeaders}
         onOpenInspector={onOpenInspector}
         onRequestDelete={onRequestDeleteNode}
+      />
+
+      <SelectionFormatToolbar
+        open={toolbarOpen}
+        anchorRef={inputRef}
+        state={formatState}
+        onFormat={applyFormat}
       />
     </article>
   );

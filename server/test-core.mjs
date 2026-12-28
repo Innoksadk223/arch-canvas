@@ -509,6 +509,97 @@ x -> y : 重复应被忽略
     assert.deepEqual(parseArchMd(s2).nodes[0].details, ['要点', '要点']);
   });
 
+  await test('多行正文与要点：parse(serialize(doc)) 无损往返，续行不污染标签', () => {
+    const detail = [
+      '**第一段** 说明与 ==高亮== 以及 `代码`',
+      '',
+      '### 小标题',
+      '- 列表一',
+      '• 圆点列表',
+      '> 引用一行',
+      '---',
+      '| 带竖线 | 文本 |',
+      '首行里的 #1 与 C# 不是标签',
+      '尾部字面 #不是标签',
+      '反斜杠 \\ 与 \\# 字面量',
+    ].join('\n');
+    const multiDetailItem = [
+      '第一行要点',
+      '第二行 **加粗**',
+      '',
+      '• 子列表',
+      '### 小标题',
+      '> 引用',
+      '---',
+      '| a | b |',
+      '#不是标签',
+    ].join('\n');
+    const structured = {
+      title: '多行往返',
+      desc: '单行说明',
+      nodes: [
+        { id: 'm1', title: '多行节点', detail, details: ['单行要点', multiDetailItem], tags: ['甲', '形态:列表'] },
+        {
+          id: 'm2',
+          title: '对照条目多行',
+          detail: '',
+          details: ['左: 第一行\n第二行', '右: 甲\n\n乙'],
+          tags: [],
+        },
+        {
+          id: 'm3',
+          title: '首行尾标签样文本',
+          detail: '首行说明 #首行标签\n结尾 #正文标签',
+          details: [],
+          tags: ['真标签'],
+        },
+      ],
+      edges: [
+        { source: 'm1', target: 'm2' },
+        { source: 'm2', target: 'm3' },
+      ],
+    };
+    const md = serializeArchMd(structured);
+    const p1 = parseArchMd(md);
+    assert.deepEqual(p1.nodes, structured.nodes, '多行 detail/details 应 100% 无损往返');
+    assert.equal(serializeArchMd(p1), md, '多行序列化应幂等');
+    assert.deepEqual(p1.nodes[0].tags, ['甲', '形态:列表'], '续行里的 # 文本不得变成标签');
+    assert.equal(p1.nodes[0].detail.includes('### 小标题'), true);
+    assert.equal(p1.nodes[0].detail.includes('尾部字面 #不是标签'), true);
+    assert.equal(p1.nodes[0].detail.includes('| 带竖线 | 文本 |'), true);
+    assert.equal(p1.nodes[0].detail.includes('反斜杠 \\ 与 \\# 字面量'), true);
+    assert.equal(p1.nodes[1].details[0], '左: 第一行\n第二行');
+    assert.equal(p1.nodes[1].details[1], '右: 甲\n\n乙');
+    assert.ok(md.includes('\n  |\n'), '空行续行应写成 2 空格 + |');
+    assert.ok(md.includes('\n    |\n'), '要点内空行续行应写成 4 空格 + |');
+
+    // 单行内容序列化与现行格式 100% 一致
+    const single = serializeArchMd({
+      title: 'T',
+      nodes: [{ id: 's', title: 'S', detail: '一行说明', details: ['单条'], tags: ['标签'] }],
+      edges: [],
+    });
+    assert.ok(single.includes('- [s] S | 一行说明 #标签\n  - 单条'), single);
+
+    // CRLF 统一规范为 \\n，首尾空白行去除、段落空行保留
+    const crlf = {
+      title: 'T',
+      nodes: [
+        {
+          id: 'c',
+          title: 'C',
+          detail: '第一行\r\n\r\n第二行  ',
+          details: ['甲\r\n乙', '\n\r\n末行\n\n'],
+          tags: [],
+        },
+      ],
+      edges: [],
+    };
+    const back = parseArchMd(serializeArchMd(crlf));
+    assert.equal(back.nodes[0].detail, '第一行\n\n第二行');
+    assert.deepEqual(back.nodes[0].details, ['甲\n乙', '末行']);
+  });
+
   await test('修复复现 3：汇合边顺序不同时不得压缩（保留 c, b -> d 原序）', () => {
     const md = '# 边序\n\n## 节点\n- [a] A\n- [b] B\n- [c] C\n- [d] D\n\n## 连线\na -> b, c\nc, b -> d\n';
     const p1 = parseArchMd(md);
@@ -801,7 +892,7 @@ x -> y : 重复应被忽略
     assert.equal(serializeArchMd(p), md);
   });
 
-  await test('标题/简介换行压成空格，序列化结果不含任何坐标或布局信息', () => {
+  await test('标题/方案说明保持单行；卡片正文与要点保留换行；序列化不含任何坐标或布局信息', () => {
     const md = serializeArchMd({
       title: '标题\n第二行',
       desc: '说明\r\n换行',
@@ -809,7 +900,7 @@ x -> y : 重复应被忽略
       edges: [{ source: 'n1', target: 'n1' }],
     });
     assert.ok(md.startsWith('# 标题 第二行\n> 说明 换行\n'));
-    assert.ok(md.includes('  - 细 节'));
+    assert.ok(md.includes('- [n1] 节点 换行 | 简介 #标签\n  | 换行\n  - 细\n    | 节\n'), md);
     assert.equal(containsLayoutData(md), false);
     assert.equal(md.includes('"positions"'), false);
     assert.equal(md.includes('"viewport"'), false);

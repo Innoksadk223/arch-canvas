@@ -24,6 +24,8 @@
  *     否则作为普通简介显示，两栏栏头回落到默认「左栏 / 右栏」。
  */
 
+import { normalizeDetailText } from '../../../shared/dsl.mjs';
+
 export const NODE_WIDTH_STD = 232;
 export const NODE_WIDTH_WIDE = 372;
 export const NODE_HEIGHT_EST = 122;
@@ -536,13 +538,18 @@ export function swapCompareColumns(input) {
   });
 }
 
+/** 对照条目文本：单行保持既有的 trim 口径；多行保留段内换行与段落空行 */
+function normalizeCompareItemText(raw) {
+  const unified = String(raw ?? '').replace(/\r\n?/g, '\n');
+  if (!unified.includes('\n')) return unified.trim();
+  return normalizeDetailText(unified);
+}
+
 /** 向指定栏新增一条（默认追加；index 给定时插入该位置）；返回 { detail, details } */
 export function addCompareItem(input, side, text, index = null) {
   const cols = columnsOf(input);
   const key = normalizeCompareSide(side);
-  const content = String(text ?? '')
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
+  const content = normalizeCompareItemText(text);
   if (content) {
     const arr = cols[key].slice();
     const at = Number.isInteger(index) ? Math.max(0, Math.min(arr.length, index)) : arr.length;
@@ -558,9 +565,7 @@ export function updateCompareItem(input, side, index, text) {
   const key = normalizeCompareSide(side);
   const arr = cols[key].slice();
   if (!Number.isInteger(index) || index < 0 || index >= arr.length) return formatCompareDetails(cols);
-  const content = String(text ?? '')
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
+  const content = normalizeCompareItemText(text);
   if (!content) arr.splice(index, 1);
   else arr[index] = content;
   cols[key] = arr;

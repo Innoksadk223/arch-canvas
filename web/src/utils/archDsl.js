@@ -9,6 +9,7 @@ export {
   sanitizeNodeId,
   sanitizeBoardId,
   normalizeNodes,
+  normalizeDetailText,
   normalizeEdges,
   normalizeLayout,
   pruneLayoutToNodes,
