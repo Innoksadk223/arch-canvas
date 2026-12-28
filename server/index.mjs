@@ -381,6 +381,7 @@ export async function createApp(options = {}) {
     const ids = [];
     for (const ent of entries) {
       if (!ent.isFile()) continue;
+      if (isMetaFileName(ent.name)) continue; // 下划线/点开头的是元数据文件，不是方案
       if (!ent.name.endsWith('.arch.md')) continue;
       const id = ent.name.slice(0, -'.arch.md'.length);
       if (isValidBoardId(id)) ids.push(id);
@@ -388,6 +389,11 @@ export async function createApp(options = {}) {
     // 稳定按 id 升序（不依赖 locale，保存不跳标签位置）
     ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     return ids;
+  }
+
+  /** boards 根目录下的下划线/点开头文件一律视为元数据（如 _ui-state.json、_notes.arch.md），不当作方案 */
+  function isMetaFileName(name) {
+    return typeof name !== 'string' || !name || name.startsWith('_') || name.startsWith('.');
   }
 
   async function readLayout(id) {
@@ -561,15 +567,24 @@ export async function createApp(options = {}) {
     }
   }
 
+  /** 只把 boards 根目录下的 <id>.arch.md 视作方案文件；忽略 .layout/**、_ui-state.json 与任何下划线/点开头的元数据文件 */
+  function watchableBoardId(filename) {
+    if (!filename) return null;
+    const name = String(filename);
+    if (!name || name.includes('/') || name.includes('\\')) return null;
+    if (isMetaFileName(name)) return null; // 显式忽略 _ui-state.json 等下划线元数据
+    if (!name.endsWith('.arch.md')) return null;
+    const id = name.slice(0, -'.arch.md'.length);
+    if (!id || !isValidBoardId(id)) return null;
+    return id;
+  }
+
   let watcher = null;
   if (options.watch !== false) {
     try {
       watcher = fs.watch(boardsDir, { persistent: true }, (_eventType, filename) => {
-        if (!filename) return;
-        const name = String(filename);
-        if (!name.endsWith('.arch.md')) return;
-        const id = name.slice(0, -'.arch.md'.length);
-        if (!isValidBoardId(id)) return;
+        const id = watchableBoardId(filename);
+        if (!id) return;
         clearTimeout(watchTimers.get(id));
         watchTimers.set(
           id,

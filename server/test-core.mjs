@@ -1390,6 +1390,27 @@ n1 -> n9 : 新连线
     assert.equal(externalEcho.length, 0, '自身写入不应触发 external 事件');
   });
 
+  await test('写入 UI 状态与下划线元数据文件不会触发 board.* 外部同步事件', async () => {
+    const from = sse.events.length;
+    const put = await api('PUT', '/api/ui-state', { lastBoardId: boardId });
+    assert.equal(put.status, 200);
+    // 直接改写 _ui-state.json（模拟外部/其他进程写入）与下划线开头的元数据 .arch.md，watcher 都必须忽略
+    const uiFile = path.join(BOARDS_DIR, '.layout', '_ui-state.json');
+    const currentState = JSON.parse(await fsp.readFile(uiFile, 'utf8'));
+    await fsp.writeFile(uiFile, JSON.stringify({ ...currentState, recentBoardIds: [boardId] }, null, 2), 'utf8');
+    const metaFile = path.join(BOARDS_DIR, '_meta-probe.arch.md');
+    await fsp.writeFile(metaFile, '# 下划线元数据不应被当成方案\n', 'utf8');
+    await new Promise((r) => setTimeout(r, 350));
+    const listDuring = (await api('GET', '/api/boards')).json.boards.map((b) => b.id);
+    assert.equal(listDuring.includes('_meta-probe'), false, '下划线元数据文件存在时也不应出现在方案列表');
+    await fsp.rm(metaFile, { force: true });
+    await new Promise((r) => setTimeout(r, 250));
+    const leaked = sse.events
+      .slice(from)
+      .filter((e) => e && typeof e.type === 'string' && e.type.startsWith('board.'));
+    assert.deepEqual(leaked, [], '写 UI 状态 / 下划线元数据不应广播任何 board.* SSE 事件');
+  });
+
   // ======================= 7. 删除备份 =======================
   section('7. DELETE 删除方案：先备份到 .backup/ 再删除');
 

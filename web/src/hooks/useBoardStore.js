@@ -1066,6 +1066,21 @@ export function useBoardStore() {
     }, 240);
   }
 
+  /** 断线重连后的静默核对：只有服务端 revision 确实变化时才进入外部更新流程，避免服务重启/网络抖动误闪黄灯 */
+  async function checkExternalOnReconnect(id) {
+    try {
+      const board = await getBoard(id);
+      if (!aliveRef.current || liveRef.current.doc.id !== id) return;
+      if (!board || board.revision === liveRef.current.doc.revision) return;
+      handleExternalUpdate({ id, revision: board.revision });
+    } catch (err) {
+      if (err && err.status === 404) {
+        void refreshBoardsAndRecover();
+      }
+      // 其他错误静默：若确为外部修改，后续 SSE 事件或再次重连会补上
+    }
+  }
+
   function handleSseEvent(evt) {
     if (!evt || typeof evt !== 'object') return;
     if (evt.type === 'hello') {
@@ -1076,8 +1091,7 @@ export function useBoardStore() {
         // 断线重连后补一次核对，防止漏掉断线期间的修改
         const curId = liveRef.current.doc.id;
         if (curId) {
-          setPendingExternal({ id: curId, revision: null });
-          setTimeout(() => maybeApplyPendingExternal(), 0);
+          void checkExternalOnReconnect(curId);
         } else {
           void refreshBoards();
         }
@@ -1399,12 +1413,13 @@ export function useBoardStore() {
 
   async function switchBoard(id) {
     const lr = liveRef.current;
-    if (!id || id === lr.doc.id || switchingRef.current) return;
+    if (!id || id === lr.doc.id || switchingRef.current) return false;
     const hadSourceDraft = sourceDirtyRef.current;
     switchingRef.current = true;
+    let ok = false;
     try {
       await flushSave();
-      const ok = await loadBoard(id);
+      ok = await loadBoard(id);
       if (ok && hadSourceDraft) {
         pushToast('info', '已切换方案，上一份未保存的源码草稿已丢弃', 3200);
       }
@@ -1415,6 +1430,7 @@ export function useBoardStore() {
           else clearBoardState();
         }
       }
+      return ok;
     } finally {
       switchingRef.current = false;
       setTimeout(() => maybeApplyPendingExternal(), 0);

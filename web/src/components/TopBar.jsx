@@ -21,6 +21,8 @@ import AiHelpDialog from './AiHelpDialog.jsx';
 import { formatUpdatedAt, isImeComposing } from '../utils/dom.js';
 import { filterBoardsForSwitcher, sortBoardsForSwitcher } from '../utils/boardPrefs.js';
 
+const SWITCHER_EXIT_MS = 130;
+
 const THEME_OPTIONS = [
   { key: 'atelier', label: '宣纸', hint: '制图室宣纸：暖手工纸质感与黛青点缀', swatch: '#F3EFE6' },
   { key: 'aluminum', label: '雾铝', hint: '雾铝工作台：阳极氧化银灰与冷静钴蓝', swatch: '#EDF0F4' },
@@ -109,9 +111,17 @@ export default function TopBar({ store }) {
   const [aiHelpOpen, setAiHelpOpen] = useState(false);
   const [pathOpen, setPathOpen] = useState(false);
   const [pathCopied, setPathCopied] = useState(false);
-  const [boardSwitcherOpen, setBoardSwitcherOpen] = useState(false);
+  const [switcherPhase, setSwitcherPhase] = useState('closed'); // closed | open | closing
   const [boardQuery, setBoardQuery] = useState('');
   const [boardActiveIndex, setBoardActiveIndex] = useState(0);
+  const [switcherRoving, setSwitcherRoving] = useState({ top: 0, height: 0, ready: false });
+  const [optimisticBoard, setOptimisticBoard] = useState(null);
+  const optimisticSeqRef = useRef(0);
+  const switcherCloseTimerRef = useRef(null);
+  const switcherPhaseRef = useRef('closed');
+  switcherPhaseRef.current = switcherPhase;
+  const boardSwitcherOpen = switcherPhase === 'open';
+  const boardSwitcherMounted = switcherPhase !== 'closed';
   const copyTimerRef = useRef(null);
 
   const isMac =
@@ -119,14 +129,36 @@ export default function TopBar({ store }) {
     /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
   const currentTitle = doc.title || (doc.id ? '未命名方案' : '暂无方案');
   const currentCount = doc.id ? doc.nodes.length : 0;
+  // Optimistic UI：只影响顶栏显示，不写入已确认的 doc，也不触发任何保存
+  const optimisticActive = optimisticBoard && optimisticBoard.id !== doc.id ? optimisticBoard : null;
+  const displayTitle = optimisticActive ? optimisticActive.title : currentTitle;
+  const displayCount = optimisticActive ? optimisticActive.nodeCount : currentCount;
+  const isSwitchingBoard = Boolean(optimisticActive);
   const sortedBoards = useMemo(
     () => sortBoardsForSwitcher(boards, { currentId: doc.id, recentBoardIds }),
     [boards, doc.id, recentBoardIds],
   );
   const filteredBoards = useMemo(() => filterBoardsForSwitcher(sortedBoards, boardQuery), [sortedBoards, boardQuery]);
+  const hasQuery = boardQuery.trim().length > 0;
   const safeActiveIndex = filteredBoards.length
     ? Math.max(0, Math.min(boardActiveIndex, filteredBoards.length - 1))
     : -1;
+  const indexById = useMemo(() => new Map(filteredBoards.map((b, i) => [b.id, i])), [filteredBoards]);
+  const sections = useMemo(() => {
+    if (hasQuery) {
+      return [{ key: 'results', label: `匹配结果 · ${filteredBoards.length}`, items: filteredBoards }];
+    }
+    if (filteredBoards.length === 0) return [];
+    if (filteredBoards.length < 2) return [{ key: 'single', label: null, items: filteredBoards }];
+    const currentBoard = filteredBoards.find((b) => b.id === doc.id);
+    const others = filteredBoards.filter((b) => b.id !== doc.id);
+    const out = [];
+    if (currentBoard) out.push({ key: 'current', label: '当前查看', items: [currentBoard] });
+    if (others.length) out.push({ key: 'others', label: currentBoard ? '其他方案' : '最近打开', items: others });
+    return out;
+  }, [filteredBoards, hasQuery, doc.id]);
+  const activeItemBoard = safeActiveIndex >= 0 ? filteredBoards[safeActiveIndex] : null;
+  const rovingIsCurrent = Boolean(activeItemBoard && activeItemBoard.id === doc.id);
 
   // 原生 Popover API（Baseline 2025-01）：支持时用 top layer + 原生 light dismiss，否则走下方受控降级
   const nativePopover =
@@ -260,7 +292,7 @@ export default function TopBar({ store }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathOpen, saveLocation]);
 
-  // ---------- 方案切换器浮层：定位、焦点、搜索与键盘导航 ----------
+  // ---------- 方案切换器浮层：定位、焦点、搜索、滑动高亮与键盘导航 ----------
   function positionSwitcherPopover() {
     const panel = switcherPanelRef.current;
     const trigger = switcherTriggerRef.current;
@@ -276,13 +308,19 @@ export default function TopBar({ store }) {
     panel.style.width = `${Math.round(width)}px`;
     panel.style.left = `${Math.round(left)}px`;
     panel.style.top = `${Math.round(top)}px`;
-    const box = panel.getBoundingClientRect();
-    if (box.height > 0 && top + box.height > vh - 10) {
-      const above = rect.top - box.height - 8;
-      if (above >= 10) top = above;
-      else top = Math.max(10, vh - Math.min(box.height, vh - 20) - 10);
-      panel.style.top = `${Math.round(top)}px`;
+    const panelHeight = panel.offsetHeight;
+    let placement = 'below';
+    if (panelHeight > 0 && top + panelHeight > vh - 10) {
+      const above = rect.top - panelHeight - 8;
+      if (above >= 10) {
+        top = above;
+      } else {
+        top = Math.max(10, vh - Math.min(panelHeight, vh - 20) - 10);
+      }
+      placement = 'above';
     }
+    panel.style.top = `${Math.round(top)}px`;
+    if (panel.dataset.placement !== placement) panel.dataset.placement = placement;
   }
 
   /** 关闭后归还焦点到触发按钮；若用户已点到其他可交互控件则不抢焦点 */
@@ -307,17 +345,59 @@ export default function TopBar({ store }) {
     });
   }
 
-  function closeBoardSwitcher(restoreFocus = true) {
-    setBoardSwitcherOpen(false);
-    setBoardQuery('');
-    if (restoreFocus) restoreSwitcherFocus();
+  /** Esc / 选中项目 / 点击触发器关闭时立即归还焦点（不等待退场动画结束，避免焦点悬空） */
+  function focusSwitcherTriggerNow() {
+    const trigger = switcherTriggerRef.current;
+    if (!trigger) return;
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active !== trigger &&
+      !(switcherPanelRef.current && switcherPanelRef.current.contains(active))
+    ) {
+      return;
+    }
+    try {
+      trigger.focus({ preventScroll: true });
+    } catch {
+      trigger.focus();
+    }
+  }
+
+  function clearSwitcherCloseTimer() {
+    if (switcherCloseTimerRef.current) {
+      clearTimeout(switcherCloseTimerRef.current);
+      switcherCloseTimerRef.current = null;
+    }
+  }
+
+  function closeBoardSwitcher(restoreFocus = true, options = {}) {
+    const { immediate = false } = options;
+    clearSwitcherCloseTimer();
+    const phaseNow = switcherPhaseRef.current;
+    if (phaseNow === 'closed') return;
+    if (immediate) {
+      setSwitcherPhase('closed');
+      setBoardQuery('');
+      if (restoreFocus) focusSwitcherTriggerNow();
+      return;
+    }
+    setSwitcherPhase('closing');
+    if (restoreFocus) focusSwitcherTriggerNow();
+    switcherCloseTimerRef.current = setTimeout(() => {
+      switcherCloseTimerRef.current = null;
+      setSwitcherPhase((prev) => (prev === 'closing' ? 'closed' : prev));
+      setBoardQuery('');
+    }, SWITCHER_EXIT_MS);
   }
 
   function openBoardSwitcher() {
     if (exportOpen || aiHelpOpen) return;
+    clearSwitcherCloseTimer();
     setBoardQuery('');
     setBoardActiveIndex(0);
-    setBoardSwitcherOpen(true);
+    setSwitcherPhase('open');
   }
 
   function toggleBoardSwitcher() {
@@ -325,10 +405,32 @@ export default function TopBar({ store }) {
     else openBoardSwitcher();
   }
 
+  function handleTriggerDoubleClick(event) {
+    event.preventDefault();
+    if (!doc.id) return;
+    closeBoardSwitcher(false, { immediate: true });
+    openDialog({ type: 'rename', defaultValue: doc.title });
+  }
+
   function chooseBoard(id) {
     const target = String(id || '');
+    const meta = boards.find((b) => b.id === target);
     closeBoardSwitcher(true);
-    if (target && target !== doc.id) void switchBoard(target);
+    if (!target || target === doc.id) return;
+    const seq = ++optimisticSeqRef.current;
+    setOptimisticBoard({
+      id: target,
+      title: meta?.title || '未命名方案',
+      nodeCount: typeof meta?.nodeCount === 'number' ? meta.nodeCount : 0,
+    });
+    void switchBoard(target)
+      .then((ok) => {
+        if (optimisticSeqRef.current !== seq) return;
+        if (!ok) setOptimisticBoard(null);
+      })
+      .catch(() => {
+        if (optimisticSeqRef.current === seq) setOptimisticBoard(null);
+      });
   }
 
   function openNewBoardFromSwitcher() {
@@ -354,10 +456,47 @@ export default function TopBar({ store }) {
     }
   }
 
+  /** 测量高亮项在列表内容坐标系中的位置（offsetTop/offsetHeight），驱动滑动高亮背板 */
+  const measureSwitcherRoving = useCallback(() => {
+    const list = switcherListRef.current;
+    if (!list) return;
+    const el = list.querySelector('.board-switcher-item[data-active="true"]');
+    if (!el) {
+      setSwitcherRoving((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    const top = el.offsetTop;
+    const height = el.offsetHeight;
+    setSwitcherRoving((prev) =>
+      prev.ready && prev.top === top && prev.height === height ? prev : { top, height, ready: height > 0 },
+    );
+  }, []);
+
   useLayoutEffect(() => {
-    if (!boardSwitcherOpen) return;
+    if (!boardSwitcherMounted) return;
     positionSwitcherPopover();
+    measureSwitcherRoving();
   });
+
+  // 浮层展开/退场期间尺寸随内容变化、窗口缩放时保持锚定与高亮背板对齐
+  useEffect(() => {
+    if (!boardSwitcherMounted) return undefined;
+    const onResize = () => {
+      positionSwitcherPopover();
+      measureSwitcherRoving();
+    };
+    window.addEventListener('resize', onResize);
+    let ro;
+    const list = switcherListRef.current;
+    if (typeof ResizeObserver !== 'undefined' && list) {
+      ro = new ResizeObserver(() => measureSwitcherRoving());
+      ro.observe(list);
+    }
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (ro) ro.disconnect();
+    };
+  }, [boardSwitcherMounted, measureSwitcherRoving]);
 
   // 打开时自动聚焦搜索框
   useEffect(() => {
@@ -380,7 +519,7 @@ export default function TopBar({ store }) {
     if (!boardSwitcherOpen) return;
     const list = switcherListRef.current;
     if (!list) return;
-    const el = list.querySelector('[data-active="true"]');
+    const el = list.querySelector('.board-switcher-item[data-active="true"]');
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
   }, [boardSwitcherOpen, boardQuery, safeActiveIndex]);
 
@@ -393,12 +532,11 @@ export default function TopBar({ store }) {
       const target = event.target;
       if (panel && target instanceof Node && panel.contains(target)) return;
       if (trigger && target instanceof Node && trigger.contains(target)) return;
-      setBoardSwitcherOpen(false);
-      setBoardQuery('');
+      closeBoardSwitcher(false);
       restoreSwitcherFocus();
     };
     const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || isImeComposing(event)) return;
       event.preventDefault();
       event.stopPropagation();
       closeBoardSwitcher(true);
@@ -457,6 +595,19 @@ export default function TopBar({ store }) {
     if (exportOpen || aiHelpOpen) closeBoardSwitcher(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exportOpen, aiHelpOpen]);
+
+  // 乐观切换成功、真实 doc.id 到位后清掉临时显示态
+  useEffect(() => {
+    if (optimisticBoard && doc.id === optimisticBoard.id) setOptimisticBoard(null);
+  }, [doc.id, optimisticBoard]);
+
+  useEffect(
+    () => () => {
+      clearSwitcherCloseTimer();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const deleteDisabled = !doc.id;
   const deleteTitle = !doc.id
@@ -537,33 +688,45 @@ export default function TopBar({ store }) {
           <button
             ref={switcherTriggerRef}
             type="button"
-            className={`board-switcher-trigger ${boardSwitcherOpen ? 'is-open' : ''}`.trim()}
+            className={`board-switcher-trigger ${boardSwitcherOpen ? 'is-open' : ''} ${isSwitchingBoard ? 'is-switching' : ''}`.trim()}
             aria-haspopup="dialog"
             aria-expanded={boardSwitcherOpen}
             aria-controls="board-switcher-popover"
-            aria-label={`当前方案：${currentTitle}，共 ${boards.length} 份，点击或按 ${isMac ? '⌘K' : 'Ctrl+K'} 切换方案`}
-            onClick={toggleBoardSwitcher}
-            title={`当前方案：${currentTitle}（点击或按 ${isMac ? '⌘K' : 'Ctrl+K'} 切换方案）`}
+            aria-label={`当前方案：${displayTitle}，${displayCount} 张卡片，共 ${boards.length} 份方案，点击或按 ${isMac ? '⌘K' : 'Ctrl+K'} 切换方案`}
+            onClick={(event) => {
+              if (event.detail > 1) return;
+              toggleBoardSwitcher();
+            }}
+            onDoubleClick={handleTriggerDoubleClick}
+            title={`当前方案：${displayTitle}（点击或按 ${isMac ? '⌘K' : 'Ctrl+K'} 切换方案，双击重命名）`}
           >
-            <span className="board-switcher-title">{currentTitle}</span>
+            <span className="board-switcher-title">{displayTitle}</span>
             <span className="board-switcher-count" title="当前方案卡片数">
-              {currentCount}
+              <span className="board-switcher-count-num">{displayCount}</span>
+              <span className="board-switcher-count-unit">卡</span>
             </span>
-            <span className="board-switcher-total" title={`共 ${boards.length} 份方案`}>
-              共 {boards.length} 份
+            <span
+              className={`board-switcher-caret-wrap ${boards.length > 1 ? 'has-multi' : ''} ${boardSwitcherOpen ? 'is-open' : ''}`.trim()}
+              aria-hidden="true"
+            >
+              <ChevronDownIcon
+                size={14}
+                className={`board-switcher-caret ${boardSwitcherOpen ? 'is-open' : ''}`.trim()}
+              />
             </span>
-            <ChevronDownIcon size={14} className={`board-switcher-caret ${boardSwitcherOpen ? 'is-open' : ''}`.trim()} />
           </button>
 
-          {boardSwitcherOpen &&
+          {boardSwitcherMounted &&
             typeof document !== 'undefined' &&
             createPortal(
             <div
               id="board-switcher-popover"
               ref={switcherPanelRef}
-              className="board-switcher-popover"
+              className={`board-switcher-popover${switcherPhase === 'closing' ? ' is-closing' : ''}`}
               role="dialog"
               aria-label="切换方案"
+              aria-hidden={switcherPhase === 'closing' ? 'true' : undefined}
+              data-placement="below"
             >
               <div className="board-switcher-search">
                 <SearchIcon size={14} className="board-switcher-search-icon" />
@@ -588,21 +751,33 @@ export default function TopBar({ store }) {
                   }}
                   onKeyDown={handleSwitcherKeyDown}
                 />
-                {boardQuery && (
-                  <button
-                    type="button"
-                    className="board-switcher-clear"
-                    aria-label="清空搜索"
-                    title="清空搜索"
-                    onClick={() => {
-                      setBoardQuery('');
-                      setBoardActiveIndex(0);
-                      switcherSearchRef.current?.focus();
-                    }}
-                  >
-                    <CloseIcon size={11} />
-                  </button>
-                )}
+                <div className="board-switcher-search-tail">
+                  {hasQuery ? (
+                    <>
+                      <span className="board-switcher-match">
+                        匹配 {filteredBoards.length} / {boards.length}
+                      </span>
+                      <button
+                        type="button"
+                        className="board-switcher-clear"
+                        aria-label="清空搜索"
+                        title="清空搜索"
+                        onClick={() => {
+                          setBoardQuery('');
+                          setBoardActiveIndex(0);
+                          switcherSearchRef.current?.focus();
+                        }}
+                      >
+                        <CloseIcon size={11} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="board-switcher-total-inline">共 {boards.length} 份</span>
+                      <kbd className="board-switcher-keycap">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+                    </>
+                  )}
+                </div>
               </div>
 
               <div
@@ -612,56 +787,69 @@ export default function TopBar({ store }) {
                 role="listbox"
                 aria-label="方案列表"
               >
-                {filteredBoards.map((b, index) => {
-                  const active = b.id === doc.id;
-                  const highlighted = index === safeActiveIndex;
-                  const count = active ? doc.nodes.length : b.nodeCount ?? 0;
-                  const updated = formatUpdatedAt(b.updatedAt);
-                  return (
-                    <button
-                      key={b.id}
-                      id={`board-switcher-option-${index}`}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      tabIndex={-1}
-                      data-active={highlighted ? 'true' : undefined}
-                      className={`board-switcher-item ${active ? 'is-current' : ''} ${highlighted ? 'is-highlighted' : ''}`.trim()}
-                      title={`${b.title || '未命名方案'} · ${b.id}`}
-                      onPointerMove={() => {
-                        if (boardActiveIndex !== index) setBoardActiveIndex(index);
-                      }}
-                      onClick={() => chooseBoard(b.id)}
-                    >
-                      <span className="board-switcher-item-main">
-                        <span className="board-switcher-item-title">{b.title || '未命名方案'}</span>
-                        <span className="board-switcher-item-meta">
-                          <span>{count} 张卡片</span>
-                          {updated && (
-                            <>
-                              <span className="board-switcher-dot">·</span>
-                              <span>{updated}更新</span>
-                            </>
-                          )}
-                          {b.desc && (
-                            <>
-                              <span className="board-switcher-dot">·</span>
-                              <span className="board-switcher-item-desc">{b.desc}</span>
-                            </>
-                          )}
-                        </span>
-                      </span>
-                      <span className="board-switcher-item-side">
-                        {active && (
-                          <span className="board-switcher-current-tag">
-                            <CheckIcon size={12} />
-                            <span>当前</span>
+                <span
+                  className={`board-switcher-roving ${rovingIsCurrent ? 'is-current' : ''} ${switcherRoving.ready ? 'is-ready' : ''}`.trim()}
+                  aria-hidden="true"
+                  style={{
+                    transform: `translate3d(0, ${switcherRoving.top}px, 0)`,
+                    height: `${switcherRoving.height}px`,
+                  }}
+                />
+
+                {sections.map((section) => (
+                  <React.Fragment key={section.key}>
+                    {section.label && (
+                      <div className="board-switcher-group-label" role="presentation">
+                        {section.label}
+                      </div>
+                    )}
+                    {section.items.map((b) => {
+                      const index = indexById.get(b.id) ?? 0;
+                      const active = b.id === doc.id;
+                      const highlighted = index === safeActiveIndex;
+                      const count = active ? doc.nodes.length : b.nodeCount ?? 0;
+                      const updated = formatUpdatedAt(b.updatedAt);
+                      return (
+                        <button
+                          key={b.id}
+                          id={`board-switcher-option-${index}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          tabIndex={-1}
+                          data-active={highlighted ? 'true' : undefined}
+                          data-board-id={b.id}
+                          className={`board-switcher-item ${active ? 'is-current' : ''} ${highlighted ? 'is-highlighted' : ''} ${index < 8 ? 'is-stagger' : ''}`.trim()}
+                          style={index < 8 ? { animationDelay: `${index * 16}ms` } : undefined}
+                          title={`${b.title || '未命名方案'} · ${b.id}`}
+                          onPointerMove={() => {
+                            if (boardActiveIndex !== index) setBoardActiveIndex(index);
+                          }}
+                          onClick={() => chooseBoard(b.id)}
+                        >
+                          {active && <span className="board-switcher-current-bar" aria-hidden="true" />}
+                          <span className="board-switcher-item-main">
+                            <span className="board-switcher-item-title">{b.title || '未命名方案'}</span>
+                            {b.desc && <span className="board-switcher-item-desc">{b.desc}</span>}
                           </span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
+                          <span className="board-switcher-item-side">
+                            <span className="board-switcher-item-count">
+                              <span>{count} 卡</span>
+                              {active && <CheckIcon size={11} className="board-switcher-item-check" />}
+                            </span>
+                            {updated && <span className="board-switcher-item-time">{updated}</span>}
+                          </span>
+                          <span
+                            className={`board-switcher-item-enter${highlighted && !active ? ' is-visible' : ''}`.trim()}
+                            aria-hidden="true"
+                          >
+                            ↵
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </React.Fragment>
+                ))}
 
                 {filteredBoards.length === 0 && (
                   <div className="board-switcher-empty" role="status">
@@ -684,11 +872,13 @@ export default function TopBar({ store }) {
 
               <div className="board-switcher-foot">
                 <button type="button" className="board-switcher-new" onClick={openNewBoardFromSwitcher}>
-                  <PlusIcon size={15} />
+                  <PlusIcon size={15} className="board-switcher-new-icon" />
                   <span>新建方案</span>
                 </button>
-                <span className="board-switcher-hints">
-                  ↑↓ 选择 · Enter 打开 · Esc 关闭 · {isMac ? '⌘K' : 'Ctrl K'}
+                <span className="board-switcher-hints" aria-label="键盘快捷键">
+                  <span className="board-switcher-hint"><kbd>↑↓</kbd>选择</span>
+                  <span className="board-switcher-hint"><kbd>↵</kbd>打开</span>
+                  <span className="board-switcher-hint"><kbd>Esc</kbd>关闭</span>
                 </span>
               </div>
             </div>,
