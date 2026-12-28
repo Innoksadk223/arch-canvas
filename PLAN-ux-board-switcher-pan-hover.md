@@ -159,3 +159,32 @@
   - `npm run build:web` 成功：`web/dist/assets/index-BS7ElKn7.js`（822.02 kB）与 `web/dist/assets/index-CePDccLP.css`（132.18 kB）。
   - 重启 `127.0.0.1:4173`（PID `40852`）：`GET /api/health` 200；首页引用最新 JS/CSS；`/api/ui-state` 保留 `lastBoardId: alma-memory-arch`；`/api/boards` 返回 5 份方案且不含下划线元数据。
 - **收尾**：删除本轮 `.tmp/r2-*.png`；工作区仅保留本次修改与既有未跟踪计划文档；单独 commit 到 `main`（不 push）。
+
+---
+
+## 第三轮：排版细节精修（v3）
+
+### 任务边界
+
+- 修复长日期与左侧描述贴死/微重叠：左右两栏 gap 14px；左侧主区 `flex: 1 1 auto; min-width: 0; overflow: hidden;`，描述块级单行省略；右侧元数据列 `flex: none; white-space: nowrap; text-align: right;` 且列宽足以容纳最长日期。
+- 右侧新增固定 18px 等宽状态槽位：当前项显示 accent 对勾，非当前高亮项在同槽位淡入 accent 回车标识（11.5px），普通项透明占位；每一行卡片数与更新时间右边缘像素级对齐，悬停不位移。
+- 顶栏卡片数胶囊：数字与「卡」之间 gap 2px，内边距调为 `2px 7px`。
+- 不引入新依赖，不改除上述排版外的视觉与交互逻辑。
+
+### 执行步骤与验收
+
+- [x] 调整 `TopBar.jsx` 行结构：主信息区 + 右侧复合列（元数据列 86px + 固定 18px 状态槽位），对勾 / 回车 / 空占位共用同一槽位。
+- [x] 调整 `app.css`：item gap 14px、主区 overflow hidden、描述 block+ellipsis、side 86px 右对齐、状态槽 18px、↵ 11.5px accent 淡入、移除窄屏隐藏状态槽的旧规则。
+- [x] 调整顶栏 `.board-switcher-count`：`gap: 2px`、`padding: 2px 7px`，去除 unit 的额外 margin-left。
+- [x] 实测桌面与 390px 窄屏：所有行 count/time 右边缘一致、状态槽同宽同 x；长日期行 desc 与右列间距 14px；无横向溢出。
+- [x] `npm test`、`npm run build:web` 通过；重启 `127.0.0.1:4173` 后健康检查与最新资产通过；清理 `.tmp/r3-*.png`；单独 commit（不 push）。
+
+### 执行记录（第三轮）
+
+- 桌面实测（宣纸，浮层展开）：5 行 `countRight = timeRight = 428`、`statusLeft = 434`、`statusRight = 452`、`statusWidth = 18`；所有行 `mainGapToRight = descGapToRight = 14`；`cleanup 按任务收尾流程` 的 `descRight = 328`、`rightLeft = 342`，长日期宽 83.43px 完整落在 86px 元数据列内。
+- 悬停第 3 行（非当前项）：该行 `enter` `opacity: 1`、`translateX: 0`、`font-size: 11.5px`、颜色 `--accent`；当前项对勾 12px `rgb(44,95,93)`；所有行卡片数/时间右边缘仍为 428，无横向位移。
+- 390px 窄屏：`panelOverflowX=false`、`bodyOverflow=false`、`itemOverflow=false`；长日期行 descRight=240、rightLeft=254（间距 14px），所有行 `countRight=timeRight=340`、状态槽右边缘 364、槽宽 18。
+- 触发器卡片数胶囊：计算样式 `gap: 2px`、`padding: 2px 7px`，数字与「卡」实际间隙 2px。
+- 构建产物：`web/dist/assets/index-C0-I6Q51.js`（822.11 kB）与 `web/dist/assets/index-CNRhD0vU.css`（132.54 kB）；`npm test` 服务端 60 项断言组、卡片类型 62 项、连线布局 15 项、方案偏好 6 项全部通过。
+- 重启 `127.0.0.1:4173`（PID `60976`）：`GET /api/health` 200，首页引用最新 `index-C0-I6Q51.js` / `index-CNRhD0vU.css` 且均返回 200；`/api/ui-state` 保留 `lastBoardId: alma-memory-arch`。
+- 收尾：已删除 `.tmp/r3-*.png` 截图；工作区仅保留本次修改与既有未跟踪 PLAN 文档。

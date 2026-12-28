@@ -832,18 +832,20 @@ export default function TopBar({ store }) {
                             <span className="board-switcher-item-title">{b.title || '未命名方案'}</span>
                             {b.desc && <span className="board-switcher-item-desc">{b.desc}</span>}
                           </span>
-                          <span className="board-switcher-item-side">
-                            <span className="board-switcher-item-count">
-                              <span>{count} 卡</span>
-                              {active && <CheckIcon size={11} className="board-switcher-item-check" />}
+                          <span className="board-switcher-item-right">
+                            <span className="board-switcher-item-side">
+                              <span className="board-switcher-item-count">{count} 卡</span>
+                              {updated && <span className="board-switcher-item-time">{updated}</span>}
                             </span>
-                            {updated && <span className="board-switcher-item-time">{updated}</span>}
-                          </span>
-                          <span
-                            className={`board-switcher-item-enter${highlighted && !active ? ' is-visible' : ''}`.trim()}
-                            aria-hidden="true"
-                          >
-                            ↵
+                            <span className="board-switcher-item-status" aria-hidden="true">
+                              {active ? (
+                                <CheckIcon size={12} className="board-switcher-item-check" />
+                              ) : (
+                                <span className={`board-switcher-item-enter${highlighted ? ' is-visible' : ''}`.trim()}>
+                                  ↵
+                                </span>
+                              )}
+                            </span>
                           </span>
                         </button>
                       );
