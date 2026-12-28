@@ -137,6 +137,7 @@ export default function Canvas({ store }) {
   const isPanModeRef = useRef(isPanMode);
   isPanModeRef.current = isPanMode;
   const [isPanning, setIsPanning] = useState(false);
+  const isPanningRef = useRef(false);
   const [openMenuNodeId, setOpenMenuNodeId] = useState(null);
   // 关系标签实测尺寸（胶囊 key → {w,h}）与节点尺寸版本号：变化时触发全局标签重排
   const [pillSizes, setPillSizes] = useState({});
@@ -154,10 +155,11 @@ export default function Canvas({ store }) {
     clearHoveredEdgeId();
   }, [doc.id]);
 
-  // 切进移动模式或画布卸载时，清掉可能残留的“悬停连线”，避免别的连线/标签一直亮着
+  // 真正开始拖拽平移（isPanning）时清掉悬停高亮，避免拖拽中连线/标签闪烁；
+  // 仅切到移动模式不再清空，保证移动模式下悬停看图联动照常生效。
   useEffect(() => {
-    if (isPanMode) clearHoveredEdgeId();
-  }, [isPanMode]);
+    if (isPanning) clearHoveredEdgeId();
+  }, [isPanning]);
 
   useEffect(() => () => clearHoveredEdgeId(), []);
 
@@ -585,7 +587,6 @@ export default function Canvas({ store }) {
       moved: false,
       last: null,
     };
-    setIsPanning(true);
   }
 
   function handleStagePointerMove(event) {
@@ -594,7 +595,12 @@ export default function Canvas({ store }) {
     const dx = event.clientX - pan.startX;
     const dy = event.clientY - pan.startY;
     if (!pan.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
-    pan.moved = true;
+    if (!pan.moved) {
+      pan.moved = true;
+      isPanningRef.current = true;
+      setIsPanning(true);
+      clearHoveredEdgeId();
+    }
     const next = {
       x: Math.round((pan.vp.x + dx) * 100) / 100,
       y: Math.round((pan.vp.y + dy) * 100) / 100,
@@ -609,6 +615,7 @@ export default function Canvas({ store }) {
     if (!pan) return;
     if (event && pan.pointerId != null && pan.pointerId !== event.pointerId) return;
     panRef.current = null;
+    isPanningRef.current = false;
     setIsPanning(false);
     const stage = stageRef.current;
     if (stage && pan.pointerId != null) {
@@ -648,6 +655,7 @@ export default function Canvas({ store }) {
     const pan = panRef.current;
     if (!pan) return;
     panRef.current = null;
+    isPanningRef.current = false;
     setIsPanning(false);
     const stage = stageRef.current;
     if (stage && pan.pointerId != null) {
@@ -700,7 +708,7 @@ export default function Canvas({ store }) {
   // 连线 ↔ 关系标签双向悬停联动：连线这一侧交给 React Flow 的边悬停回调，
   // 写进共享 store；标签那一侧由 ArchEdge 自己写同一个 store（见 utils/edgeHover.js）。
   function handleEdgeMouseEnter(_event, edge) {
-    if (isPanModeRef.current) return;
+    if (isPanningRef.current) return;
     setHoveredEdgeId(edge?.id ?? null);
   }
 

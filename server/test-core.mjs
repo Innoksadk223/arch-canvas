@@ -1508,8 +1508,10 @@ n1 -> n9 : 新连线
       assert.deepEqual(listRestart.boards, [], '空目录重启后 boards 仍应为空');
       const mdFiles = (await fsp.readdir(guardBoards)).filter((f) => f.endsWith('.arch.md'));
       assert.deepEqual(mdFiles, [], '重启后不应自动生成任何 .arch.md');
-      const layoutFiles = await fsp.readdir(path.join(guardBoards, '.layout'));
-      assert.deepEqual(layoutFiles, [], '重启后不应自动生成任何布局文件');
+      const layoutFiles = (await fsp.readdir(path.join(guardBoards, '.layout'))).filter((f) =>
+        f.endsWith('.layout.json'),
+      );
+      assert.deepEqual(layoutFiles, [], '重启后不应自动生成任何方案布局文件（.layout/_ui-state.json 属于界面状态）');
       const keptBackups = (await fsp.readdir(guardBackup)).filter((f) => f.includes('only-one'));
       assert.equal(keptBackups.length, 2, '备份应在重启后保留');
     } finally {
@@ -1941,6 +1943,187 @@ n1 -> n9 : 新连线
 
     const presetsAfter = (await fsp.readdir(PRESETS_DIR)).filter((f) => f.endsWith('.arch.md')).sort();
     assert.deepEqual(presetsAfter, presetsBefore, 'server/presets 应原样保留，不被复制或改动');
+  });
+
+  // ======================= 9b. UI 状态持久化（上次打开方案） =======================
+  section('9b. UI 状态持久化：读写、重启保留、删除回退、不污染 listBoards');
+
+  const uiBoardsDir = path.join(TMP_ROOT, 'ui-state-boards');
+  const uiBackupDir = path.join(TMP_ROOT, 'ui-state-backup');
+  const uiStateFile = path.join(uiBoardsDir, '.layout', '_ui-state.json');
+
+  async function startUiApp() {
+    const uiApp = await createApp({
+      boardsDir: uiBoardsDir,
+      backupDir: uiBackupDir,
+      webDistDir: path.join(TMP_ROOT, 'no-dist'),
+      watch: false,
+      quiet: true,
+    });
+    await new Promise((resolve, reject) => {
+      uiApp.server.once('error', reject);
+      uiApp.server.listen(0, '127.0.0.1', resolve);
+    });
+    return { uiApp, base: `http://127.0.0.1:${uiApp.server.address().port}` };
+  }
+
+  async function uiApi(base, method, urlPath, body) {
+    const init = { method, headers: {} };
+    if (body !== undefined && body !== null) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const res = await fetch(base + urlPath, init);
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    return { status: res.status, json, text };
+  }
+
+  await test('GET/PUT /api/ui-state 读写与校验：记住方案、维护最近顺序、拒绝非法 ID、不污染 listBoards', async () => {
+    const { uiApp, base } = await startUiApp();
+    try {
+      const initial = await uiApi(base, 'GET', '/api/ui-state');
+      assert.equal(initial.status, 200);
+      assert.deepEqual(initial.json, { lastBoardId: null, recentBoardIds: [] });
+
+      const createdA = await uiApi(base, 'POST', '/api/boards', { id: 'ui-a', title: '方案甲' });
+      assert.equal(createdA.status, 201);
+      const createdB = await uiApi(base, 'POST', '/api/boards', { id: 'ui-b', title: '方案乙' });
+      assert.equal(createdB.status, 201);
+      const copied = await uiApi(base, 'POST', '/api/boards', { copyFrom: 'ui-a', id: 'ui-a-copy', title: '方案甲副本' });
+      assert.equal(copied.status, 201);
+
+      // 新建 / 复制自动把新方案记为最近打开
+      let state = (await uiApi(base, 'GET', '/api/ui-state')).json;
+      assert.equal(state.lastBoardId, 'ui-a-copy');
+      assert.deepEqual(state.recentBoardIds, ['ui-a-copy', 'ui-b', 'ui-a']);
+
+      // 切换上报：lastBoardId 置前，最近顺序去重
+      const putA = await uiApi(base, 'PUT', '/api/ui-state', { lastBoardId: 'ui-a' });
+      assert.equal(putA.status, 200);
+      assert.deepEqual(putA.json, { lastBoardId: 'ui-a', recentBoardIds: ['ui-a', 'ui-a-copy', 'ui-b'] });
+
+      // 不存在的合法格式 ID：不残留死 ID，自动回退到有效方案
+      const putDead = await uiApi(base, 'PUT', '/api/ui-state', { lastBoardId: 'board-deleted-long-ago' });
+      assert.equal(putDead.status, 200);
+      assert.equal(putDead.json.lastBoardId, 'ui-a');
+      assert.deepEqual(putDead.json.recentBoardIds, ['ui-a', 'ui-a-copy', 'ui-b']);
+
+      // 非法格式 / 非字符串数组 → 400
+      const badId = await uiApi(base, 'PUT', '/api/ui-state', { lastBoardId: '../evil' });
+      assert.equal(badId.status, 400);
+      const badRecent = await uiApi(base, 'PUT', '/api/ui-state', { recentBoardIds: 'not-an-array' });
+      assert.equal(badRecent.status, 400);
+      const badRecentItem = await uiApi(base, 'PUT', '/api/ui-state', { recentBoardIds: [123] });
+      assert.equal(badRecentItem.status, 400);
+      const badMethod = await uiApi(base, 'POST', '/api/ui-state', {});
+      assert.equal(badMethod.status, 405);
+
+      // /api/boards 保持数组契约，不出现 _ui-state；状态文件位于 .layout 下
+      const list = await uiApi(base, 'GET', '/api/boards');
+      assert.equal(list.status, 200);
+      assert.deepEqual(Object.keys(list.json), ['boards']);
+      assert.deepEqual(list.json.boards.map((b) => b.id).sort(), ['ui-a', 'ui-a-copy', 'ui-b']);
+      assert.equal(list.json.boards.some((b) => b.id.includes('_ui-state')), false);
+      const diskState = JSON.parse(await fsp.readFile(uiStateFile, 'utf8'));
+      assert.equal(diskState.version, 1);
+      assert.equal(diskState.lastBoardId, 'ui-a');
+      assert.deepEqual(diskState.recentBoardIds, ['ui-a', 'ui-a-copy', 'ui-b']);
+
+      // 普通布局保存/读取不受 UI 状态文件影响
+      const putLayout = await uiApi(base, 'PUT', '/api/boards/ui-a', {
+        layout: { positions: { n1: { x: 12, y: 34 } }, viewport: { x: 1, y: 2, zoom: 1 } },
+      });
+      assert.equal(putLayout.status, 200);
+      assert.ok(fs.existsSync(uiStateFile), '布局保存不能清理 _ui-state.json');
+      const gotA = await uiApi(base, 'GET', '/api/boards/ui-a');
+      assert.equal(gotA.status, 200);
+      assert.deepEqual(gotA.json.layout.viewport, { x: 1, y: 2, zoom: 1 });
+    } finally {
+      await uiApp.close();
+    }
+  });
+
+  await test('删除上次打开的方案：自动回退到有效方案并清理最近列表，删空后回到 null', async () => {
+    // 复用上一条测试留下的 boards/ui-state（ui-a, ui-a-copy, ui-b；last=ui-a）
+    const { uiApp, base } = await startUiApp();
+    try {
+      const setB = await uiApi(base, 'PUT', '/api/ui-state', { lastBoardId: 'ui-b' });
+      assert.equal(setB.status, 200);
+      assert.equal(setB.json.lastBoardId, 'ui-b');
+      assert.deepEqual(setB.json.recentBoardIds[0], 'ui-b');
+
+      const delB = await uiApi(base, 'DELETE', '/api/boards/ui-b', { clientId: 'test' });
+      assert.equal(delB.status, 200);
+      const afterDel = (await uiApi(base, 'GET', '/api/ui-state')).json;
+      assert.ok(afterDel.lastBoardId && afterDel.lastBoardId !== 'ui-b', '删除上次打开项后应回退到其他有效方案');
+      assert.equal(afterDel.recentBoardIds.includes('ui-b'), false, '已删除 ID 不应残留在最近列表');
+      const remainingIds = (await uiApi(base, 'GET', '/api/boards')).json.boards.map((b) => b.id);
+      assert.equal(remainingIds.includes(afterDel.lastBoardId), true, '回退的 lastBoardId 必须在当前列表中');
+
+      // 删光：lastBoardId 回到 null
+      for (const id of remainingIds) {
+        const del = await uiApi(base, 'DELETE', `/api/boards/${id}`, {});
+        assert.equal(del.status, 200);
+      }
+      const emptyState = (await uiApi(base, 'GET', '/api/ui-state')).json;
+      assert.deepEqual(emptyState, { lastBoardId: null, recentBoardIds: [] });
+    } finally {
+      await uiApp.close();
+    }
+  });
+
+  await test('重启服务后 UI 状态不丢失；磁盘上的死 ID 在 GET 时被清理并立即写回', async () => {
+    const { uiApp: app1, base: base1 } = await startUiApp();
+    try {
+      await uiApi(base1, 'POST', '/api/boards', { id: 'ui-c', title: '方案丙' });
+      await uiApi(base1, 'POST', '/api/boards', { id: 'ui-d', title: '方案丁' });
+      const put = await uiApi(base1, 'PUT', '/api/ui-state', { lastBoardId: 'ui-c' });
+      assert.equal(put.status, 200);
+      assert.deepEqual(put.json, { lastBoardId: 'ui-c', recentBoardIds: ['ui-c', 'ui-d'] });
+    } finally {
+      await app1.close();
+    }
+
+    // 模拟服务重启：同一 boards 目录重新启动，状态从磁盘恢复
+    const { uiApp: app2, base: base2 } = await startUiApp();
+    try {
+      const restored = await uiApi(base2, 'GET', '/api/ui-state');
+      assert.equal(restored.status, 200);
+      assert.deepEqual(restored.json, { lastBoardId: 'ui-c', recentBoardIds: ['ui-c', 'ui-d'] });
+      const list = (await uiApi(base2, 'GET', '/api/boards')).json;
+      assert.deepEqual(Object.keys(list), ['boards']);
+      assert.deepEqual(list.boards.map((b) => b.id).sort(), ['ui-c', 'ui-d']);
+    } finally {
+      await app2.close();
+    }
+
+    // 模拟外部删文件 + 文件中残留死 ID：GET 自动回退并写回干净状态
+    await fsp.writeFile(
+      uiStateFile,
+      JSON.stringify({ version: 1, lastBoardId: 'ghost-dead', recentBoardIds: ['ghost-dead', 'ui-c'] }),
+      'utf8',
+    );
+    await fsp.rm(path.join(uiBoardsDir, 'ui-c.arch.md'), { force: true });
+    const { uiApp: app3, base: base3 } = await startUiApp();
+    try {
+      const cleaned = await uiApi(base3, 'GET', '/api/ui-state');
+      assert.equal(cleaned.status, 200);
+      assert.deepEqual(cleaned.json, { lastBoardId: 'ui-d', recentBoardIds: ['ui-d'] });
+      const rewritten = JSON.parse(await fsp.readFile(uiStateFile, 'utf8'));
+      assert.equal(rewritten.lastBoardId, 'ui-d');
+      assert.deepEqual(rewritten.recentBoardIds, ['ui-d']);
+      const list = (await uiApi(base3, 'GET', '/api/boards')).json;
+      assert.deepEqual(Object.keys(list), ['boards']);
+      assert.deepEqual(list.boards.map((b) => b.id), ['ui-d']);
+    } finally {
+      await app3.close();
+    }
   });
 
   // ======================= 10. REST 边界 / 413 =======================

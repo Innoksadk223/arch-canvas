@@ -195,9 +195,185 @@ export async function createApp(options = {}) {
 
   const mdPath = (id) => path.join(boardsDir, `${id}.arch.md`);
   const layoutPath = (id) => path.join(layoutDir, `${id}.layout.json`);
+  // UI 状态与单个方案的布局文件同放 .layout/，但文件名不是 <id>.layout.json：
+  // listBoards 只扫描 boards/*.arch.md，readLayout/prune 只读具体方案 layoutPath，不会把它当方案或布局。
+  const uiStatePath = path.join(layoutDir, '_ui-state.json');
+  const UI_STATE_RECENT_LIMIT = 30;
 
   function isValidBoardId(id) {
     return typeof id === 'string' && id.length > 0 && sanitizeBoardId(id) === id;
+  }
+
+  function sanitizeRecentIds(value) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of value) {
+      if (typeof raw !== 'string') continue;
+      const id = raw.trim();
+      if (!id || !isValidBoardId(id) || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= UI_STATE_RECENT_LIMIT) break;
+    }
+    return out;
+  }
+
+  function emptyUiState() {
+    return { lastBoardId: null, recentBoardIds: [] };
+  }
+
+  async function readUiStateRaw() {
+    try {
+      const raw = await fsp.readFile(uiStatePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return emptyUiState();
+      const lastRaw =
+        typeof parsed.lastBoardId === 'string' && parsed.lastBoardId.trim() ? parsed.lastBoardId.trim() : null;
+      const lastBoardId = lastRaw && isValidBoardId(lastRaw) ? lastRaw : null;
+      let recentBoardIds = sanitizeRecentIds(parsed.recentBoardIds);
+      if (lastBoardId) recentBoardIds = [lastBoardId, ...recentBoardIds.filter((id) => id !== lastBoardId)];
+      return { lastBoardId, recentBoardIds: recentBoardIds.slice(0, UI_STATE_RECENT_LIMIT) };
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return emptyUiState();
+      if (err instanceof SyntaxError) {
+        log('UI 状态文件解析失败，按空状态处理');
+        return emptyUiState();
+      }
+      throw err;
+    }
+  }
+
+  async function writeUiStateRaw(state) {
+    await fsp.mkdir(layoutDir, { recursive: true });
+    const payload = {
+      version: 1,
+      lastBoardId: state.lastBoardId || null,
+      recentBoardIds: sanitizeRecentIds(state.recentBoardIds),
+      updatedAt: new Date().toISOString(),
+    };
+    await writeFileAtomic(uiStatePath, JSON.stringify(payload, null, 2) + '\n');
+  }
+
+  /** 把持久化的 UI 状态与当前真实方案列表对齐：清掉不存在的死 ID，并回退到有效方案 */
+  function reconcileUiState(state, ids) {
+    const exists = new Set(ids);
+    const recent = sanitizeRecentIds(state.recentBoardIds).filter((id) => exists.has(id));
+    let last = state.lastBoardId && exists.has(state.lastBoardId) ? state.lastBoardId : null;
+    if (last) {
+      const idx = recent.indexOf(last);
+      if (idx >= 0) recent.splice(idx, 1);
+      recent.unshift(last);
+    } else if (recent.length) {
+      last = recent[0];
+    } else if (ids.length) {
+      last = ids[0];
+      recent.unshift(last);
+    }
+    return {
+      lastBoardId: last,
+      recentBoardIds: sanitizeRecentIds(recent).filter((id) => exists.has(id)),
+    };
+  }
+
+  function sameUiState(a, b) {
+    return (
+      (a?.lastBoardId || null) === (b?.lastBoardId || null) &&
+      Array.isArray(a?.recentBoardIds) &&
+      Array.isArray(b?.recentBoardIds) &&
+      a.recentBoardIds.length === b.recentBoardIds.length &&
+      a.recentBoardIds.every((id, i) => id === b.recentBoardIds[i])
+    );
+  }
+
+  let uiStateQueue = Promise.resolve();
+
+  /** UI 状态的读取-清理-写回串行化，避免并发 PUT / 新建 / 删除互相覆盖 */
+  function withUiStateLock(task) {
+    const run = uiStateQueue.then(task);
+    uiStateQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function readConsistentUiState(idsInput) {
+    const ids = idsInput || (await listBoardIds());
+    const raw = await readUiStateRaw();
+    const next = reconcileUiState(raw, ids);
+    if (!sameUiState(raw, next)) await writeUiStateRaw(next);
+    return next;
+  }
+
+  async function recordUiStateLastBoard(id) {
+    return withUiStateLock(async () => {
+      const ids = await listBoardIds();
+      const raw = await readUiStateRaw();
+      const next = reconcileUiState({ lastBoardId: id, recentBoardIds: [id, ...raw.recentBoardIds] }, ids);
+      await writeUiStateRaw(next);
+      return next;
+    });
+  }
+
+  async function handleUiStateAfterDelete(id) {
+    return withUiStateLock(async () => {
+      const ids = await listBoardIds();
+      const raw = await readUiStateRaw();
+      const recent = raw.recentBoardIds.filter((x) => x !== id);
+      const last = raw.lastBoardId === id ? recent[0] || null : raw.lastBoardId;
+      const next = reconcileUiState({ lastBoardId: last, recentBoardIds: recent }, ids);
+      await writeUiStateRaw(next);
+      return next;
+    });
+  }
+
+  function handleGetUiState() {
+    return withUiStateLock(async () => ({ status: 200, body: await readConsistentUiState() }));
+  }
+
+  function handlePutUiState(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return Promise.reject(new HttpError(400, '请求体必须是 JSON 对象'));
+    }
+    const hasLast = Object.prototype.hasOwnProperty.call(body, 'lastBoardId');
+    const hasRecent = Object.prototype.hasOwnProperty.call(body, 'recentBoardIds');
+    if (hasLast && body.lastBoardId !== null && typeof body.lastBoardId !== 'string') {
+      return Promise.reject(new HttpError(400, 'lastBoardId 必须是字符串或 null'));
+    }
+    let requestedLast = null;
+    if (hasLast && typeof body.lastBoardId === 'string') {
+      requestedLast = body.lastBoardId.trim();
+      if (requestedLast && !isValidBoardId(requestedLast)) {
+        return Promise.reject(new HttpError(400, 'lastBoardId 不合法'));
+      }
+    }
+    let recentInput = null;
+    if (hasRecent) {
+      if (!Array.isArray(body.recentBoardIds)) {
+        return Promise.reject(new HttpError(400, 'recentBoardIds 必须是字符串数组'));
+      }
+      for (const item of body.recentBoardIds) {
+        if (typeof item !== 'string') {
+          return Promise.reject(new HttpError(400, 'recentBoardIds 必须是字符串数组'));
+        }
+        const trimmed = item.trim();
+        if (trimmed && !isValidBoardId(trimmed)) {
+          return Promise.reject(new HttpError(400, 'recentBoardIds 含不合法方案 id'));
+        }
+      }
+      recentInput = sanitizeRecentIds(body.recentBoardIds);
+    }
+    return withUiStateLock(async () => {
+      const ids = await listBoardIds();
+      const exists = new Set(ids);
+      const raw = await readUiStateRaw();
+      let recent = (recentInput !== null ? recentInput : raw.recentBoardIds).filter((id) => exists.has(id));
+      let last = hasLast ? null : raw.lastBoardId && exists.has(raw.lastBoardId) ? raw.lastBoardId : null;
+      if (hasLast && requestedLast && exists.has(requestedLast)) last = requestedLast;
+      if (last) recent = [last, ...recent.filter((id) => id !== last)];
+      // 若传入了不存在或已失效的 lastBoardId，reconcile 会回退到最近/首个有效方案，避免残留死 ID
+      const next = reconcileUiState({ lastBoardId: last, recentBoardIds: recent }, ids);
+      await writeUiStateRaw(next);
+      return { status: 200, body: next };
+    });
   }
 
   async function listBoardIds() {
@@ -353,6 +529,11 @@ export async function createApp(options = {}) {
       if (knownRevs.has(id)) {
         knownRevs.delete(id);
         log(`检测到外部删除：${id}.arch.md`);
+        try {
+          await handleUiStateAfterDelete(id);
+        } catch (err) {
+          log(`清理 UI 状态失败：${err.message}`);
+        }
         broadcast({ type: 'board.deleted', id, source: 'external' });
       }
       return;
@@ -466,6 +647,11 @@ export async function createApp(options = {}) {
     }
 
     const board = await readBoard(id);
+    try {
+      await recordUiStateLastBoard(id);
+    } catch (err) {
+      log(`更新 UI 状态失败：${err.message}`);
+    }
     broadcast({ type: 'board.created', id, title: board.title });
     broadcast({
       type: 'board.updated',
@@ -623,6 +809,11 @@ export async function createApp(options = {}) {
     }
     await fsp.rm(file, { force: true });
     knownRevs.delete(id);
+    try {
+      await handleUiStateAfterDelete(id);
+    } catch (err) {
+      log(`清理 UI 状态失败：${err.message}`);
+    }
 
     broadcast({
       type: 'board.deleted',
@@ -877,6 +1068,22 @@ export async function createApp(options = {}) {
         handleSse(req, res);
         return;
       }
+      if (pathname === '/api/ui-state') {
+        if (method === 'GET') {
+          const out = await handleGetUiState();
+          sendJson(res, out.status, out.body);
+          return;
+        }
+        if (method === 'PUT') {
+          assertJsonWriteRequest(req, method);
+          const body = await readJsonBody(req);
+          const out = await handlePutUiState(body);
+          sendJson(res, out.status, out.body);
+          return;
+        }
+        sendMethodNotAllowed(res, method, 'GET, PUT');
+        return;
+      }
       if (pathname === '/api/boards') {
         if (method === 'GET') {
           const out = await handleListBoards();
@@ -1029,9 +1236,10 @@ export async function createApp(options = {}) {
     layoutDir,
     backupDir,
     webDistDir,
+    uiStatePath,
     close,
     // 测试/嵌入用内部接口
-    internals: { readBoard, listBoardIds, knownRevs },
+    internals: { readBoard, listBoardIds, knownRevs, uiStatePath },
   };
 }
 

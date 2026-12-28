@@ -284,6 +284,7 @@ export default function ArchEdge({
   // 线身单击：未弯折的连线立即进入标签编辑；已弯折的连线稍等一个双击判定窗（320ms）再进入，
   // 若期间发生双击则由 handleHandleDoubleClick 取消定时并复位走线，避免编辑框抢走第二下点击。
   function handleHandleClick(e) {
+    if (isPanMode) return;
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       e.preventDefault();
@@ -309,6 +310,7 @@ export default function ArchEdge({
 
   // 线身双击：已手动掰弯的连线 → 复位走线；未弯折的连线 → 照常打开标签编辑
   function handleHandleDoubleClick(e) {
+    if (isPanMode) return;
     if (clickTimerRef.current) {
       clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
@@ -412,13 +414,25 @@ export default function ArchEdge({
                 if (e.pointerType === 'touch') return;
                 clearHoveredEdgeId(id);
               }}
+              onPointerMove={(e) => {
+                if (e.pointerType === 'touch') return;
+                if (isPanMode && e.buttons) return;
+                setHoveredEdgeId(id);
+              }}
               onClick={(e) => {
                 e.stopPropagation();
+                if (isPanMode) return;
                 clearHoveredEdgeId(id);
                 onStartEdit?.(id);
               }}
-              onDoubleClick={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                if (isPanMode) return;
+                e.stopPropagation();
+              }}
+              onMouseDown={(e) => {
+                if (isPanMode) return;
+                e.stopPropagation();
+              }}
             >
               <span className="edge-label-text">{label || '添加关系标签'}</span>
               {groupCount > 1 && <span className="edge-label-count">{groupCount} 路</span>}

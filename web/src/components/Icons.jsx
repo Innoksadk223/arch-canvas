@@ -439,3 +439,22 @@ export function SpinnerIcon({ size = 15, className = '' }) {
     </Svg>
   );
 }
+
+/** 下拉箭头：方案切换触发按钮展开/收起 */
+export function ChevronDownIcon({ size = 14, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <path d="m6.5 9.4 5.5 5.4 5.5-5.4" />
+    </Svg>
+  );
+}
+
+/** 搜索放大镜：方案切换器搜索框 */
+export function SearchIcon({ size = 14, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <circle cx="10.8" cy="10.8" r="6.2" />
+      <path d="m15.4 15.4 4.1 4.1" />
+    </Svg>
+  );
+}

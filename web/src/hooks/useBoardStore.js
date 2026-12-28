@@ -7,9 +7,17 @@ import {
   updateBoard as apiUpdateBoard,
   deleteBoard as apiDeleteBoard,
   shutdownService,
+  getUiState,
+  updateUiState,
 } from '../api/client.js';
 import { serializeDoc, parseArchMd } from '../utils/archDsl.js';
 import { estimateTokens } from '../utils/tokens.js';
+import {
+  parseBoardIdFromLocation,
+  pickInitialBoardId,
+  normalizeUiState,
+  RECENT_BOARD_LIMIT,
+} from '../utils/boardPrefs.js';
 import { FIT_PADDING } from '../utils/viewport.js';
 import { copyText } from '../utils/dom.js';
 import { normalizeBend } from '../utils/edgeGeometry.js';
@@ -115,6 +123,7 @@ function initialDir() {
 export function useBoardStore() {
   // ---------- 基础界面状态 ----------
   const [boards, setBoards] = useState([]);
+  const [recentBoardIds, setRecentBoardIds] = useState([]);
   const [listLoaded, setListLoaded] = useState(false);
   const [currentId, setCurrentId] = useState(null);
   const [doc, setDoc] = useState(EMPTY_DOC);
@@ -198,6 +207,9 @@ export function useBoardStore() {
   const toastTimersRef = useRef(new Map());
   const shutdownStateRef = useRef('idle');
   const shutdownTimerRef = useRef(null);
+  const serverUiStateRef = useRef({ lastBoardId: null, recentBoardIds: [] });
+  const uiStateWriteRef = useRef(Promise.resolve());
+  const lastPersistedBoardIdRef = useRef(null);
 
   // ---------- 派生值 ----------
   const liveArchMd = useMemo(
@@ -319,6 +331,45 @@ export function useBoardStore() {
       savingRef.current = patch.saving;
       setSaving(patch.saving);
     }
+  }
+
+  // ---------- 上次打开的方案：localStorage + 服务端 UI 状态双保险 ----------
+  function applyUiStateSnapshot(next) {
+    const normalized = normalizeUiState(next);
+    serverUiStateRef.current = normalized;
+    if (aliveRef.current) setRecentBoardIds(normalized.recentBoardIds);
+    return normalized;
+  }
+
+  /**
+   * 统一的「上次打开方案」写入点：同步写 localStorage，并按队列上报服务端，
+   * 保证快速切换时请求顺序与用户操作顺序一致；服务端暂不可用时仍保留本地兜底。
+   */
+  function persistLastBoard(id) {
+    const normalized = typeof id === 'string' && id ? id : null;
+    writeStorage(STORAGE_KEYS.board, normalized);
+    lastPersistedBoardIdRef.current = normalized;
+    if (normalized) {
+      const prev = serverUiStateRef.current;
+      const recent = [normalized, ...(prev.recentBoardIds || []).filter((x) => x !== normalized)].slice(
+        0,
+        RECENT_BOARD_LIMIT,
+      );
+      serverUiStateRef.current = { lastBoardId: normalized, recentBoardIds: recent };
+      if (aliveRef.current) setRecentBoardIds(recent);
+    }
+    const task = async () => {
+      try {
+        const next = await updateUiState({ lastBoardId: normalized });
+        if (!aliveRef.current) return;
+        // 仅当本次仍是最后一次写入意图时才用服务端应答覆盖本地顺序，避免旧响应回滚新选择
+        if (lastPersistedBoardIdRef.current === normalized) applyUiStateSnapshot(next);
+      } catch {
+        /* 服务端 UI 状态暂不可用时保留 localStorage 兜底，下次加载再对齐 */
+      }
+    };
+    uiStateWriteRef.current = uiStateWriteRef.current.then(task, task);
+    return uiStateWriteRef.current;
   }
 
   // ---------- 历史栈（撤销 / 重做） ----------
@@ -1114,7 +1165,10 @@ export function useBoardStore() {
     try {
       if (list.length) {
         pushToast('warning', '当前方案已被外部删除，已自动切换', 3600);
-        await loadBoard(list[0].id);
+        const recent = (serverUiStateRef.current.recentBoardIds || []).filter((rid) =>
+          list.some((b) => b.id === rid),
+        );
+        await loadBoard(recent[0] || list[0].id);
       } else {
         await createBlankBoardWhenEmpty({
           success: '当前方案已被外部删除，已新建空白方案「新方案」并选中',
@@ -1166,7 +1220,7 @@ export function useBoardStore() {
     resetHistory();
     setLoadingBoard(false);
     setViewportTarget(null);
-    writeStorage(STORAGE_KEYS.board, null);
+    persistLastBoard(null);
   }
 
   async function loadBoard(id, opts = {}) {
@@ -1227,7 +1281,7 @@ export function useBoardStore() {
       s.viewport = null;
       lastSavedViewportRef.current = board.layout?.viewport || null;
       resetHistory();
-      writeStorage(STORAGE_KEYS.board, board.id);
+      persistLastBoard(board.id);
       draggingRef.current = false;
       dragBaselineRef.current = null;
       bendingRef.current = false;
@@ -1256,26 +1310,43 @@ export function useBoardStore() {
 
   async function reloadBoards() {
     void refreshHealth();
+    let uiState = serverUiStateRef.current;
+    try {
+      uiState = applyUiStateSnapshot(await getUiState());
+    } catch {
+      /* 沿用最近一次服务端状态快照 */
+    }
     try {
       const list = await listBoards();
       if (!aliveRef.current) return;
       syncState({ boards: list });
       setListLoaded(true);
+      listLoadedRef.current = true;
       const curDocId = liveRef.current.doc.id;
       if (!list.length) {
         if (curDocId) clearBoardState();
         else {
           setLoadingBoard(false);
           setLoadError(null);
+          persistLastBoard(null);
         }
         return;
       }
       if (!curDocId || !list.some((b) => b.id === curDocId)) {
-        const savedId = readSavedBoardId();
-        const pick = list.find((b) => b.id === savedId) || list[0];
-        await loadBoard(pick.id);
+        const pick = pickInitialBoardId({
+          boards: list,
+          urlId: parseBoardIdFromLocation(typeof window !== 'undefined' ? window.location : null),
+          serverState: uiState,
+          localId: readSavedBoardId(),
+        });
+        if (pick.id) await loadBoard(pick.id);
+        else setLoadingBoard(false);
       } else {
         setLoadError(null);
+        // 画布是 A 图时持久化必须也是 A，避免「界面 A、记录停在旧图 B」
+        if (lastPersistedBoardIdRef.current !== curDocId || readSavedBoardId() !== curDocId) {
+          persistLastBoard(curDocId);
+        }
       }
     } catch (err) {
       if (!aliveRef.current) return;
@@ -1304,9 +1375,19 @@ export function useBoardStore() {
         setLoadError(null);
         return true;
       }
-      const savedId = readSavedBoardId();
-      const pick = list.find((b) => b.id === savedId) || list[0];
-      return await loadBoard(pick.id);
+      let uiState = serverUiStateRef.current;
+      try {
+        uiState = applyUiStateSnapshot(await getUiState());
+      } catch {
+        /* 沿用最近一次服务端状态快照 */
+      }
+      const pick = pickInitialBoardId({
+        boards: list,
+        urlId: parseBoardIdFromLocation(typeof window !== 'undefined' ? window.location : null),
+        serverState: uiState,
+        localId: readSavedBoardId(),
+      });
+      return pick.id ? await loadBoard(pick.id) : false;
     }
     await reloadBoards();
     return !loadErrorRef.current;
@@ -2448,18 +2529,28 @@ export function useBoardStore() {
     void refreshHealth();
     (async () => {
       try {
-        const list = await listBoards();
+        const [listResult, uiResult] = await Promise.allSettled([listBoards(), getUiState()]);
         if (!aliveRef.current) return;
+        if (listResult.status === 'rejected') throw listResult.reason;
+        const list = listResult.value;
+        const serverState = uiResult.status === 'fulfilled' ? applyUiStateSnapshot(uiResult.value) : null;
         syncState({ boards: list });
         setListLoaded(true);
         listLoadedRef.current = true;
         if (!list.length) {
           setLoadingBoard(false);
+          // 列表为空时清理残留的死 ID（localStorage 与服务端都回到空状态）
+          persistLastBoard(null);
           return;
         }
-        const savedId = readSavedBoardId();
-        const pick = list.find((b) => b.id === savedId) || list[0];
-        await loadBoard(pick.id);
+        const pick = pickInitialBoardId({
+          boards: list,
+          urlId: parseBoardIdFromLocation(typeof window !== 'undefined' ? window.location : null),
+          serverState,
+          localId: readSavedBoardId(),
+        });
+        if (pick.id) await loadBoard(pick.id);
+        else setLoadingBoard(false);
       } catch (err) {
         if (!aliveRef.current) return;
         setListLoaded(true);
@@ -2492,6 +2583,7 @@ export function useBoardStore() {
   return {
     // 列表与文档
     boards,
+    recentBoardIds,
     listLoaded,
     currentId,
     doc,

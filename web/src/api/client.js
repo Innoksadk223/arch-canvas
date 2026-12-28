@@ -51,6 +51,25 @@ export async function listBoards() {
   return Array.isArray(data?.boards) ? data.boards : [];
 }
 
+function normalizeUiState(data) {
+  return {
+    lastBoardId: typeof data?.lastBoardId === 'string' && data.lastBoardId ? data.lastBoardId : null,
+    recentBoardIds: Array.isArray(data?.recentBoardIds)
+      ? data.recentBoardIds.filter((id) => typeof id === 'string' && id)
+      : [],
+  };
+}
+
+/** 读取服务端持久化的界面状态：上次打开的方案、最近打开顺序 */
+export async function getUiState() {
+  return normalizeUiState(await request('/api/ui-state'));
+}
+
+/** 更新服务端界面状态（切换/新建/复制/删除方案后调用）；返回服务端对齐后的完整状态 */
+export async function updateUiState(payload) {
+  return normalizeUiState(await request('/api/ui-state', { method: 'PUT', body: payload || {} }));
+}
+
 /** 读取单个方案（顶层直接是 Board） */
 export async function getBoard(id) {
   return request(`/api/boards/${enc(id)}`);
