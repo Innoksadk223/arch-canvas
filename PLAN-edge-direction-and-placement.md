@@ -74,16 +74,16 @@ n4 -- n5 : 无向关联
 
 ### 执行步骤（模块 A）
 
-1. [ ] 读代码：`shared/dsl.mjs`、`graph.js`、`edgeGeometry.js`、`ArchEdge.jsx`、`InspectorDrawer.jsx`、`Canvas.jsx`、`useBoardStore.js`、`exportImage.js`、`base.css` / `tokens.css` 与相关测试。
-2. [ ] `shared/dsl.mjs`：Edge 可选 `direction`；解析 `->` / `<->` / `--` 及 `→` / `↔` / `—`；序列化按方向输出且旧 forward 文档逐字节不变；补 DSL 往返单测。
-3. [ ] `normalizeEdges` / store：方向更新、一键反转（含 `edgeBends` 迁移与反向重复边保护）、撤销快照与保存。
-4. [ ] `edgeGeometry.js`：开放 V 形箭头几何纯函数（单端 / 双端 / 弯折曲线切线，导出复用）。
-5. [ ] `ArchEdge.jsx` + `Canvas.jsx`：渲染静态箭头并同步悬停 / 选中态；移动模式下保持悬停联动与零误触。
-6. [ ] `InspectorDrawer.jsx`：连线方向切换与反转入口。
-7. [ ] 样式与主题：箭头三主题配色、悬停 / 选中过渡、流光动静策略与 `prefers-reduced-motion` 降级。
-8. [ ] `exportImage.js`：PNG / SVG 导出箭头与方向保真。
-9. [ ] 新增单测并跑全部测试、`npm run build:web`。
-10. [ ] 重启 4173 服务并用 ego-browser 实机验收（临时测试方案、三主题、窄屏、移动模式、导出、清理恢复）。
+1. [x] 读代码：`shared/dsl.mjs`、`graph.js`、`edgeGeometry.js`、`ArchEdge.jsx`、`InspectorDrawer.jsx`、`Canvas.jsx`、`useBoardStore.js`、`exportImage.js`、`base.css` / `tokens.css` 与相关测试。
+2. [x] `shared/dsl.mjs`：Edge 可选 `direction`；解析 `->` / `<->` / `--` 及 `→` / `↔` / `—`；序列化按方向输出且旧 forward 文档逐字节不变；补 DSL 往返单测。
+3. [x] `normalizeEdges` / store：方向更新、一键反转（含 `edgeBends` 迁移与反向重复边保护）、撤销快照与保存。
+4. [x] `edgeGeometry.js`：开放 V 形箭头几何纯函数（单端 / 双端 / 弯折曲线切线，导出复用）。
+5. [x] `ArchEdge.jsx` + `Canvas.jsx`：渲染静态箭头并同步悬停 / 选中态；移动模式下保持悬停联动与零误触。
+6. [x] `InspectorDrawer.jsx`：连线方向切换与反转入口。
+7. [x] 样式与主题：箭头三主题配色、悬停 / 选中过渡、流光动静策略与 `prefers-reduced-motion` 降级。
+8. [x] `exportImage.js`：PNG / SVG 导出箭头与方向保真。
+9. [x] 新增单测并跑全部测试、`npm run build:web`。
+10. [x] 重启 4173 服务并用 ego-browser 实机验收（临时测试方案、三主题、窄屏、移动模式、导出、清理恢复）。
 
 ### 验收清单（模块 A）
 
@@ -138,14 +138,14 @@ n4 -- n5 : 无向关联
 
 ### 执行步骤（模块 B）
 
-1. [ ] 读代码：`useBoardStore.js` 的 `addBoardNode` / `addSerialChild` / `addSibling` / `pushPast` / `measuredRef`，`Canvas.jsx` 视口与尺寸测量，`graph.js` 的 `findFreePosition`，抽屉与安全区布局。
-2. [ ] 新建 `web/src/utils/nodePlacement.js`：贴身落位、级联排挤、安全区与纯平移视口计算纯函数。
-3. [ ] 补单元测试：贴身落位无碰撞、排挤后全板无重叠且位移最小、单次撤销还原全部坐标、视口计算 `zoom` 不变且仅需时平移、抽屉 / 窄屏安全区。
-4. [ ] 改造 `addSerialChild` / `addSibling`：接入纯函数，一次快照记录新卡与被排挤卡片坐标。
-5. [ ] 改造 `addBoardNode`：自由新增优先落在可视安全区并贴近选中卡。
-6. [ ] 接入真实尺寸二段校正与 Canvas 平滑平移跟随（可中断、减弱动态降级）。
-7. [ ] 跑全部单测与 `npm run build:web`，重启 4173 并核验。
-8. [ ] ego-browser 实机验收：多缩放级别（含放大视图）、抽屉展开、连续 `Tab` / `Enter` 连增、窄屏与移动模式、撤销恢复、清理临时产物并恢复 UI 状态。
+1. [x] 读代码：`useBoardStore.js` 的 `addBoardNode` / `addSerialChild` / `addSibling` / `pushPast` / `measuredRef`，`Canvas.jsx` 视口与尺寸测量，`graph.js` 的 `findFreePosition`，抽屉与安全区布局。
+2. [x] 新建 `web/src/utils/nodePlacement.js`：贴身落位、级联排挤、安全区与纯平移视口计算纯函数。
+3. [x] 补单元测试：贴身落位无碰撞、排挤后全板无重叠且位移最小、单次撤销还原全部坐标、视口计算 `zoom` 不变且仅需时平移、抽屉 / 窄屏安全区。
+4. [x] 改造 `addSerialChild` / `addSibling`：接入纯函数，一次快照记录新卡与被排挤卡片坐标。
+5. [x] 改造 `addBoardNode`：自由新增优先落在可视安全区并贴近选中卡。
+6. [x] 接入真实尺寸二段校正与 Canvas 平滑平移跟随（可中断、减弱动态降级）。
+7. [x] 跑全部单测与 `npm run build:web`，重启 4173 并核验。
+8. [x] ego-browser 实机验收：多缩放级别（含放大视图）、抽屉展开、连续 `Tab` / `Enter` 连增、窄屏与移动模式、撤销恢复、清理临时产物并恢复 UI 状态。
 
 ### 验收清单（模块 B）
 
@@ -183,13 +183,13 @@ n4 -- n5 : 无向关联
 
 ### 执行步骤（模块 C）
 
-1. [ ] 读代码：`Canvas.jsx` 交互手势、`useBoardStore.js` 选择与撤销、`BottomDock.jsx` 模式药丸、`ArchNode.jsx`、`Dialog.jsx`、`useHotkeys.js`、样式与主题 token。
-2. [ ] store：`multiSelection` 状态与选择动作（加选 / 反选 / 全选 / 框选定格 / Esc 清空）；批量改色 / 改形态 / 对齐与均匀整理 / 批量删除确认与执行；多选拖动同步与单条撤销。
-3. [ ] Canvas：`框选` 模式与 `Shift+拖` 拉框、选框实时渲染、卡片相交预选、多选整批拖动；多选态隐藏悬停菜单。
-4. [ ] 底部三态模式药丸与快捷键（`M`/`S` 框选、`V` 选取、`H` 移动、`Cmd/Ctrl+A` 全选、`Delete/Backspace` 批量删除确认、`Esc` 清空多选）。
-5. [ ] 新建 `MultiSelectionBar.jsx` + `Dialog.jsx` 批量删除确认：颜色 / 形态微弹窗、对齐组、删除、取消选择，三主题与 390px 窄屏精确适配。
-6. [ ] 样式与动效：框选矩形、`is-multi-selected` 选中态、浮条弹簧进出与 `prefers-reduced-motion` 降级；补充多选 / 批量纯函数单测并接入 `npm test`。
-7. [ ] `npm run build:web`、重启 4173、ego-browser 实机验收（模式切换、框选两通道、实时预选、批量拖动与撤销、批量改色/改形态/对齐/删除、三主题与窄屏），清理临时方案与截图并恢复 UI 状态。
+1. [x] 读代码：`Canvas.jsx` 交互手势、`useBoardStore.js` 选择与撤销、`BottomDock.jsx` 模式药丸、`ArchNode.jsx`、`Dialog.jsx`、`useHotkeys.js`、样式与主题 token。
+2. [x] store：`multiSelection` 状态与选择动作（加选 / 反选 / 全选 / 框选定格 / Esc 清空）；批量改色 / 改形态 / 对齐与均匀整理 / 批量删除确认与执行；多选拖动同步与单条撤销。
+3. [x] Canvas：`框选` 模式与 `Shift+拖` 拉框、选框实时渲染、卡片相交预选、多选整批拖动；多选态隐藏悬停菜单。
+4. [x] 底部三态模式药丸与快捷键（`M`/`S` 框选、`V` 选取、`H` 移动、`Cmd/Ctrl+A` 全选、`Delete/Backspace` 批量删除确认、`Esc` 清空多选）。
+5. [x] 新建 `MultiSelectionBar.jsx` + `Dialog.jsx` 批量删除确认：颜色 / 形态微弹窗、对齐组、删除、取消选择，三主题与 390px 窄屏精确适配。
+6. [x] 样式与动效：框选矩形、`is-multi-selected` 选中态、浮条弹簧进出与 `prefers-reduced-motion` 降级；补充多选 / 批量纯函数单测并接入 `npm test`。
+7. [x] `npm run build:web`、重启 4173、ego-browser 实机验收（模式切换、框选两通道、实时预选、批量拖动与撤销、批量改色/改形态/对齐/删除、三主题与窄屏），清理临时方案与截图并恢复 UI 状态。
 
 ### 验收清单（模块 C）
 
