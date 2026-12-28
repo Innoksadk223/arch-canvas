@@ -5467,15 +5467,27 @@
     font-size: 12px;
   }
   .ai-btn.save-location-btn,
-  .ai-btn.ai-icon-btn {
+  .ai-btn.ai-icon-btn,
+  .ai-btn.ai-btn-collapse-narrow {
     width: 31px;
     min-width: 31px;
     padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .ai-btn.ai-btn-collapse-narrow .ai-btn-label {
+    display: none;
   }
   .sync-pill {
     height: 31px;
-    padding: 0 9px;
-    gap: 6px;
+    width: 31px;
+    min-width: 31px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .sync-pill .token-badge {
+    display: none;
   }
   .inspector {
     top: auto;
@@ -6096,6 +6108,12 @@
 }
 .selection-format-toolbar[data-placement="bottom"] {
   transform-origin: 50% 0;
+}
+.selection-format-toolbar[data-placement="right"] {
+  transform-origin: 0 50%;
+}
+.selection-format-toolbar[data-placement="left"] {
+  transform-origin: 100% 50%;
 }
 .selection-format-toolbar.is-closing {
   animation: formatBarOut 110ms var(--ease-out) both;

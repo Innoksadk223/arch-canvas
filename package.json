@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.mjs",
     "dev": "node server/index.mjs",
-    "test": "node server/test-core.mjs && node web/test-cardTypes.mjs && node web/test-cardMarkdown.mjs && node web/test-edgeLayout.mjs && node web/test-edgeDirection.mjs && node web/test-nodePlacement.mjs && node web/test-batchOps.mjs && node web/test-boardPrefs.mjs",
+    "test": "node server/test-core.mjs && node web/test-cardTypes.mjs && node web/test-cardMarkdown.mjs && node web/test-edgeLayout.mjs && node web/test-edgeDirection.mjs && node web/test-nodePlacement.mjs && node web/test-batchOps.mjs && node web/test-selectionToolbar.mjs && node web/test-boardPrefs.mjs",
     "test:core": "node server/test-core.mjs",
     "test:web": "node web/test-cardTypes.mjs",
     "dev:web": "npm --prefix web run dev",

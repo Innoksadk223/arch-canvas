@@ -973,6 +973,7 @@ export default function TopBar({ store }) {
           type="button"
           className={`sync-pill ${syncMod}`.trim()}
           aria-live="polite"
+          aria-label={`同步状态：${syncLabel}${doc.id ? `，约 ${tokenEstimate} 词元` : ''}；点击打开 AI 源码与同步面板`}
           onClick={() => (sourceActive ? closeDrawer() : openDrawer('source'))}
           title={`${doc.id ? `同步文件：boards/${doc.id}.arch.md` : loadError ? `方案载入失败：${loadError.message}，请在画布上点击重试` : '尚未选择方案'}${lastText ? `；上次同步：${lastText}` : ''}；点击打开 AI 源码与同步面板`}
         >
@@ -1056,27 +1057,29 @@ export default function TopBar({ store }) {
 
         <button
           type="button"
-          className="ai-btn"
+          className="ai-btn ai-btn-collapse-narrow"
           disabled={!canExport}
+          aria-label="导出"
           aria-haspopup="dialog"
           aria-expanded={exportOpen}
           onClick={() => setExportOpen(true)}
           title={exportTitle}
         >
           <DownloadIcon size={14} />
-          <span>导出</span>
+          <span className="ai-btn-label">导出</span>
         </button>
 
         <button
           type="button"
-          className={`ai-btn ${sourceActive ? 'is-active' : ''}`.trim()}
+          className={`ai-btn ai-btn-collapse-narrow ${sourceActive ? 'is-active' : ''}`.trim()}
+          aria-label="AI 源码"
           aria-pressed={sourceActive}
           disabled={!doc.id}
           onClick={() => (sourceActive ? closeDrawer() : openDrawer('source'))}
           title="查看或直接编辑 boards/xxx.arch.md 源码"
         >
           <CodeIcon size={15} />
-          <span>AI 源码</span>
+          <span className="ai-btn-label">AI 源码</span>
         </button>
 
         <button
