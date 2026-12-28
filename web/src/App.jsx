@@ -5,6 +5,7 @@ import { useHotkeys } from './hooks/useHotkeys.js';
 import Canvas from './components/Canvas.jsx';
 import TopBar from './components/TopBar.jsx';
 import BottomDock from './components/BottomDock.jsx';
+import MultiSelectionBar from './components/MultiSelectionBar.jsx';
 import InspectorDrawer from './components/InspectorDrawer.jsx';
 import Toast from './components/Toast.jsx';
 import Dialog from './components/Dialog.jsx';
@@ -43,6 +44,7 @@ export default function App() {
         <Canvas store={store} />
         <TopBar store={store} />
         <InspectorDrawer store={store} />
+        <MultiSelectionBar store={store} />
         <BottomDock store={store} />
         <Toast toasts={store.toasts} onDismiss={store.dismissToast} />
         <Dialog
@@ -61,6 +63,7 @@ export default function App() {
             const current = store.dialog;
             store.closeDialog();
             if (current?.type === 'deleteNode') store.deleteNodeById(current.nodeId);
+            else if (current?.type === 'deleteNodes') store.deleteNodesByIds(current.ids);
             else store.deleteCurrentBoard();
           }}
           onConfirmShutdown={() => {

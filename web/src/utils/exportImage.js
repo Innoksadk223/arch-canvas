@@ -800,6 +800,19 @@ function collectSnapshot(root) {
       };
     }
 
+    // 开放 V 形箭头：按渲染后的真实 path 导出，保证方向、切线角度与三主题颜色一致
+    const arrows = Array.from(edgeEl.querySelectorAll('path.arch-edge-arrow')).map((arrowEl) => {
+      const arrowStyle = getComputedStyle(arrowEl);
+      const arrowSelected = arrowEl.classList.contains('is-selected');
+      return {
+        d: arrowEl.getAttribute('d') || '',
+        stroke: arrowStyle.stroke || (arrowSelected ? tokens.accent : tokens.edge),
+        strokeWidth: px(arrowStyle.strokeWidth, arrowSelected ? 2.4 : 1.75),
+        strokeLinecap: arrowStyle.strokeLinecap || 'round',
+        strokeLinejoin: arrowStyle.strokeLinejoin || 'round',
+      };
+    }).filter((a) => a.d);
+
     let leader = null;
     const leaderEl = edgeEl.querySelector('.arch-edge-leader');
     if (leaderEl) {
@@ -830,6 +843,7 @@ function collectSnapshot(root) {
       strokeWidth,
       strokeLinecap,
       flow,
+      arrows,
       leader,
     });
   }
@@ -1181,6 +1195,11 @@ function renderEdge(edge) {
   if (edge.flow) {
     parts.push(
       `<path d="${escapeAttr(edge.flow.d)}" fill="none" stroke="${escapeAttr(edge.flow.stroke)}" stroke-width="${fmt(edge.flow.strokeWidth)}" stroke-linecap="${escapeAttr(edge.flow.strokeLinecap)}" stroke-dasharray="${escapeAttr(edge.flow.dash)}" opacity="${fmt(edge.flow.opacity)}"/>`,
+    );
+  }
+  for (const arrow of Array.isArray(edge.arrows) ? edge.arrows : []) {
+    parts.push(
+      `<path class="arch-export-edge-arrow" d="${escapeAttr(arrow.d)}" fill="none" stroke="${escapeAttr(arrow.stroke)}" stroke-width="${fmt(arrow.strokeWidth)}" stroke-linecap="${escapeAttr(arrow.strokeLinecap)}" stroke-linejoin="${escapeAttr(arrow.strokeLinejoin)}"/>`,
     );
   }
   if (edge.leader) {

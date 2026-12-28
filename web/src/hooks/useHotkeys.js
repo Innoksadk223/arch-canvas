@@ -73,6 +73,12 @@ export function useHotkeys(store) {
           s.redo();
           return;
         }
+        // Cmd/Ctrl+A：在非输入态选中当前画布全部卡片
+        if (k === 'a' && !e.shiftKey && !editable) {
+          e.preventDefault();
+          s.selectAllNodes?.();
+          return;
+        }
       }
 
       if (editable) return;
@@ -114,12 +120,12 @@ export function useHotkeys(store) {
         return;
       }
 
-      // V / H 切换画布模式（非输入态、无弹窗、无修饰键）
+      // V / M / S / H 切换画布模式（非输入态、无弹窗、无修饰键）
       if (!e.repeat) {
         const modeKey = String(key).toLowerCase();
-        if (modeKey === 'v' || modeKey === 'h') {
+        if (modeKey === 'v' || modeKey === 'h' || modeKey === 'm' || modeKey === 's') {
           e.preventDefault();
-          s.setCanvasMode(modeKey === 'h' ? 'pan' : 'select');
+          s.setCanvasMode(modeKey === 'h' ? 'pan' : modeKey === 'v' ? 'select' : 'marquee');
           return;
         }
       }
@@ -150,7 +156,8 @@ export function useHotkeys(store) {
 
       if (key === 'Delete' || key === 'Backspace') {
         if (interactive) return;
-        if (!s.selection) return;
+        const multiActive = Array.isArray(s.multiSelection) && s.multiSelection.length >= 2;
+        if (!s.selection && !multiActive) return;
         e.preventDefault();
         s.deleteSelection();
         return;

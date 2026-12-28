@@ -10,7 +10,7 @@ import {
   getUiState,
   updateUiState,
 } from '../api/client.js';
-import { serializeDoc, parseArchMd, normalizeDetailText } from '../utils/archDsl.js';
+import { serializeDoc, parseArchMd, normalizeDetailText, makeEdgeId, normalizeEdgeDirection } from '../utils/archDsl.js';
 import { estimateTokens } from '../utils/tokens.js';
 import {
   parseBoardIdFromLocation,
@@ -21,6 +21,20 @@ import {
 import { FIT_PADDING } from '../utils/viewport.js';
 import { copyText } from '../utils/dom.js';
 import { normalizeBend } from '../utils/edgeGeometry.js';
+import { setEdgeDirectionInList, reverseEdgeInList } from '../utils/edgeDirection.js';
+import {
+  settleNewNodePlacement,
+  computeGentlePan,
+  computeCanvasSafeRect,
+  safeRectCenterToFlow,
+  unionRects,
+  rectForNode,
+} from '../utils/nodePlacement.js';
+import {
+  planBatchNodeColor,
+  planBatchNodeForm,
+  computeBatchAlignment,
+} from '../utils/batchOps.js';
 import {
   NODE_W,
   DEFAULT_DIR,
@@ -130,6 +144,8 @@ export function useBoardStore() {
   const [positions, setPositions] = useState({});
   const [edgeBends, setEdgeBends] = useState({});
   const [selection, setSelection] = useState(null);
+  const [multiSelection, setMultiSelectionState] = useState([]);
+  const [layoutSettling, setLayoutSettling] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState('inspect');
   const [saving, setSaving] = useState('idle'); // idle | saving | saved | error
@@ -139,7 +155,7 @@ export function useBoardStore() {
   const [dialog, setDialog] = useState(null);
   const [theme, setThemeState] = useState(initialTheme);
   const [layoutDir, setLayoutDir] = useState(initialDir);
-  // 画布交互模式：选取 select（默认，每次打开回到选取） / 移动 pan（防误触抓手）
+  // 画布交互模式：选取 select（默认）/ 框选 marquee / 移动 pan（防误触抓手）
   const [canvasMode, setCanvasModeState] = useState('select');
   const [spacePanning, setSpacePanningState] = useState(false);
   const [boardsDir, setBoardsDir] = useState('');
@@ -161,6 +177,7 @@ export function useBoardStore() {
     positions: {},
     edgeBends: {},
     selection: null,
+    multiSelection: [],
     boards: [],
     currentId: null,
     drawerOpen: false,
@@ -210,6 +227,9 @@ export function useBoardStore() {
   const serverUiStateRef = useRef({ lastBoardId: null, recentBoardIds: [] });
   const uiStateWriteRef = useRef(Promise.resolve());
   const lastPersistedBoardIdRef = useRef(null);
+  const pendingPlacementRef = useRef(null);
+  const followSeqRef = useRef(0);
+  const layoutSettleTimerRef = useRef(null);
 
   // ---------- 派生值 ----------
   const liveArchMd = useMemo(
@@ -236,6 +256,7 @@ export function useBoardStore() {
     positions,
     edgeBends,
     selection,
+    multiSelection,
     boards,
     currentId,
     drawerOpen,
@@ -251,6 +272,7 @@ export function useBoardStore() {
 
   const selectedNode = selection?.type === 'node' ? doc.nodes.find((n) => n.id === selection.id) || null : null;
   const selectedEdge = selection?.type === 'edge' ? doc.edges.find((e) => e.id === selection.id) || null : null;
+  const multiSelectedCount = multiSelection.length >= 2 ? multiSelection.length : 0;
   const canUndo = historyRef.current.past.length > 0;
   const canRedo = historyRef.current.future.length > 0;
   const effectiveMode = spacePanning ? 'pan' : canvasMode;
@@ -275,9 +297,9 @@ export function useBoardStore() {
   }
 
   // ---------- 选取 / 移动模式 ----------
-  /** 切换画布模式：'select' 选取（默认） / 'pan' 移动（防误触抓手）；不持久化，每次打开回到选取 */
+  /** 切换画布模式：'select' 选取（默认） / 'marquee' 框选 / 'pan' 移动（防误触抓手）；不持久化 */
   function setCanvasMode(mode) {
-    const next = mode === 'pan' ? 'pan' : 'select';
+    const next = mode === 'pan' ? 'pan' : mode === 'marquee' ? 'marquee' : 'select';
     if (liveRef.current.canvasMode === next) return false;
     syncState({ canvasMode: next });
     return true;
@@ -319,6 +341,7 @@ export function useBoardStore() {
     if ('positions' in patch) setPositions(patch.positions);
     if ('edgeBends' in patch) setEdgeBends(patch.edgeBends);
     if ('selection' in patch) setSelection(patch.selection);
+    if ('multiSelection' in patch) setMultiSelectionState(Array.isArray(patch.multiSelection) ? patch.multiSelection : []);
     if ('boards' in patch) setBoards(patch.boards);
     if ('currentId' in patch) setCurrentId(patch.currentId);
     if ('editingEdgeId' in patch) setEditingEdgeId(patch.editingEdgeId);
@@ -425,11 +448,13 @@ export function useBoardStore() {
     let nextSel = lr.selection;
     if (nextSel?.type === 'node' && !nextDoc.nodes.some((n) => n.id === nextSel.id)) nextSel = null;
     if (nextSel?.type === 'edge' && !nextDoc.edges.some((e) => e.id === nextSel.id)) nextSel = null;
+    const nextMulti = lr.multiSelection.filter((id) => nextDoc.nodes.some((n) => n.id === id));
     syncState({
       doc: nextDoc,
       positions: nextPositions,
       edgeBends: nextEdgeBends,
       selection: nextSel,
+      multiSelection: nextMulti.length >= 2 ? nextMulti : [],
       editingEdgeId: null,
       sourceDraft: null,
     });
@@ -1224,6 +1249,7 @@ export function useBoardStore() {
       positions: {},
       edgeBends: {},
       selection: null,
+      multiSelection: [],
       editingEdgeId: null,
       sourceDraft: null,
       drawerOpen: false,
@@ -1277,6 +1303,7 @@ export function useBoardStore() {
         positions: nextPositions,
         edgeBends: nextEdgeBends,
         selection: null,
+        multiSelection: [],
         editingEdgeId: null,
         sourceDraft: null,
         drawerOpen: false,
@@ -1642,7 +1669,7 @@ export function useBoardStore() {
   function selectNode(id, opts = {}) {
     const lr = liveRef.current;
     if (!id || !lr.doc.nodes.some((n) => n.id === id)) return;
-    const patch = { selection: { type: 'node', id } };
+    const patch = { selection: { type: 'node', id }, multiSelection: [] };
     if (lr.editingEdgeId) patch.editingEdgeId = null;
     if (opts.open) {
       patch.drawerOpen = true;
@@ -1654,7 +1681,7 @@ export function useBoardStore() {
   function selectEdge(id, opts = {}) {
     const lr = liveRef.current;
     if (!id || !lr.doc.edges.some((e) => e.id === id)) return;
-    const patch = { selection: { type: 'edge', id } };
+    const patch = { selection: { type: 'edge', id }, multiSelection: [] };
     if (opts.open) {
       patch.drawerOpen = true;
       patch.drawerTab = 'inspect';
@@ -1663,12 +1690,106 @@ export function useBoardStore() {
   }
 
   function clearSelection() {
-    syncState({ selection: null, editingEdgeId: null });
+    syncState({ selection: null, multiSelection: [], editingEdgeId: null });
+  }
+
+  function sanitizeNodeIdList(ids) {
+    const lr = liveRef.current;
+    const existing = new Set(lr.doc.nodes.map((n) => n.id));
+    const out = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(ids) ? ids : []) {
+      const id = String(raw ?? '');
+      if (!id || seen.has(id) || !existing.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  }
+
+  /** 统一写入多选（≥2 张）或回落单选（1 张）/ 清空（0 张）；多选态自动收起单卡抽屉与悬停菜单 */
+  function setMultiSelection(ids, opts = {}) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const valid = sanitizeNodeIdList(ids);
+    if (valid.length >= 2) {
+      syncState({
+        selection: null,
+        multiSelection: valid,
+        drawerOpen: false,
+        editingEdgeId: null,
+      });
+      return true;
+    }
+    if (valid.length === 1) {
+      syncState({ selection: { type: 'node', id: valid[0] }, multiSelection: [], editingEdgeId: null });
+      return true;
+    }
+    const patch = { selection: null, multiSelection: [], editingEdgeId: null };
+    if (opts.closeDrawer) patch.drawerOpen = false;
+    syncState(patch);
+    return false;
+  }
+
+  /** 框选松手定格：0 清空、1 张单选（不弹抽屉）、≥2 张进入多选态 */
+  function completeMarqueeSelection(ids) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const valid = sanitizeNodeIdList(ids);
+    if (valid.length >= 2) {
+      syncState({ selection: null, multiSelection: valid, drawerOpen: false, editingEdgeId: null });
+      return true;
+    }
+    if (valid.length === 1) {
+      syncState({ selection: { type: 'node', id: valid[0] }, multiSelection: [], editingEdgeId: null });
+      return true;
+    }
+    syncState({ selection: null, multiSelection: [], drawerOpen: false, editingEdgeId: null });
+    return false;
+  }
+
+  /** Shift / Cmd(Ctrl) 点选：逐张加选或反选 */
+  function toggleNodeSelection(id) {
+    const lr = liveRef.current;
+    if (!id || !lr.doc.nodes.some((n) => n.id === id)) return false;
+    const cur = lr.multiSelection.length >= 2
+      ? lr.multiSelection.slice()
+      : lr.selection?.type === 'node'
+        ? [lr.selection.id]
+        : [];
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    if (next.length >= 2) {
+      syncState({ selection: null, multiSelection: next, drawerOpen: false, editingEdgeId: null });
+      return true;
+    }
+    if (next.length === 1) {
+      syncState({ selection: { type: 'node', id: next[0] }, multiSelection: [], editingEdgeId: null });
+      return true;
+    }
+    syncState({ selection: null, multiSelection: [], editingEdgeId: null });
+    return false;
+  }
+
+  /** Cmd/Ctrl+A：选中当前画布全部卡片 */
+  function selectAllNodes() {
+    const lr = liveRef.current;
+    if (!lr.doc.id || !lr.doc.nodes.length) return false;
+    if (lr.doc.nodes.length === 1) {
+      syncState({ selection: { type: 'node', id: lr.doc.nodes[0].id }, multiSelection: [], editingEdgeId: null });
+      return true;
+    }
+    syncState({
+      selection: null,
+      multiSelection: lr.doc.nodes.map((n) => n.id),
+      drawerOpen: false,
+      editingEdgeId: null,
+    });
+    return true;
   }
 
   function handlePaneClick() {
     if (inlineEditingRef.current > 0) return;
-    syncState({ selection: null, drawerOpen: false, editingEdgeId: null });
+    syncState({ selection: null, multiSelection: [], drawerOpen: false, editingEdgeId: null });
     setTimeout(() => maybeApplyPendingExternal(), 0);
   }
 
@@ -1689,6 +1810,10 @@ export function useBoardStore() {
     const lr = liveRef.current;
     if (lr.editingEdgeId) {
       stopEdgeEdit();
+      return;
+    }
+    if (lr.multiSelection.length >= 2) {
+      syncState({ multiSelection: [], selection: null });
       return;
     }
     if (lr.drawerOpen) {
@@ -1809,6 +1934,61 @@ export function useBoardStore() {
     const nextTags = setCardColor(node.tags, color);
     if (nextTags.length === node.tags.length && nextTags.every((t, i) => t === node.tags[i])) return false;
     return updateNodeField(nodeId, 'tags', nextTags, { coalesce: false });
+  }
+
+  /** 批量修改卡片颜色（null / 'default' 移除颜色标记）；单次撤销 */
+  function batchSetNodeColor(ids, color) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const valid = sanitizeNodeIdList(ids);
+    if (!valid.length) return false;
+    return mutateDoc((docCur) => {
+      const plan = planBatchNodeColor(docCur.nodes, valid, color);
+      return plan.changed ? { ...docCur, nodes: plan.nodes } : docCur;
+    });
+  }
+
+  /** 批量修改卡片形态（6 种形态，可传 'auto' 移除形态标记）；单次撤销 */
+  function batchSetNodeForm(ids, form) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const valid = sanitizeNodeIdList(ids);
+    if (!valid.length) return false;
+    return mutateDoc((docCur) => {
+      const plan = planBatchNodeForm(docCur.nodes, valid, form);
+      return plan.changed ? { ...docCur, nodes: plan.nodes } : docCur;
+    });
+  }
+
+  function pulseLayoutSettle() {
+    if (layoutSettleTimerRef.current) clearTimeout(layoutSettleTimerRef.current);
+    setLayoutSettling(true);
+    layoutSettleTimerRef.current = setTimeout(() => {
+      layoutSettleTimerRef.current = null;
+      if (aliveRef.current) setLayoutSettling(false);
+    }, 260);
+  }
+
+  /** 批量对齐/均匀整理：left 左对齐 / top 顶对齐 / distribute 沿排版方向均匀分布；单次撤销 */
+  function batchAlignNodes(ids, mode) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const valid = sanitizeNodeIdList(ids);
+    if (valid.length < 2) return false;
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const plan = computeBatchAlignment({
+      ids: valid,
+      positions: lr.positions,
+      sizes,
+      mode,
+      direction: layoutDirRef.current,
+    });
+    if (!plan || !plan.changedIds.length) return false;
+    pushPast(snapshotNow());
+    syncState({ positions: plan.positions });
+    scheduleSave({ positions: true, delay: 80 });
+    pulseLayoutSettle();
+    return true;
   }
 
   /** 设置任务完成态：true 写入唯一 `状态:完成` 隐藏标记，false 移除全部状态标记；支持撤销/重做与保存失败回滚 */
@@ -1989,12 +2169,61 @@ export function useBoardStore() {
   function startEdgeEdit(edgeId) {
     const lr = liveRef.current;
     if (!lr.doc.edges.some((e) => e.id === edgeId)) return;
-    syncState({ selection: { type: 'edge', id: edgeId }, editingEdgeId: edgeId });
+    syncState({ selection: { type: 'edge', id: edgeId }, multiSelection: [], editingEdgeId: edgeId });
   }
 
   function stopEdgeEdit() {
     if (liveRef.current.editingEdgeId !== null) syncState({ editingEdgeId: null });
     setTimeout(() => maybeApplyPendingExternal(), 0);
+  }
+
+  /** 切换连线方向：forward 单向（默认省略字段） / both 双向 / none 无向；可一步撤销 */
+  function updateEdgeDirection(edgeId, direction) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const edge = lr.doc.edges.find((e) => e.id === edgeId);
+    if (!edge) return false;
+    const nextDir = normalizeEdgeDirection(direction);
+    if (normalizeEdgeDirection(edge.direction) === nextDir) return false;
+    return mutateDoc((docCur) => {
+      const res = setEdgeDirectionInList(docCur.edges, edgeId, nextDir);
+      return res.changed ? { ...docCur, edges: res.edges } : docCur;
+    });
+  }
+
+  /** 一键反转单向连线：端点对调、id 更新、弯折迁移、反向重复边保护；可一步撤销 */
+  function reverseEdge(edgeId) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const edge = lr.doc.edges.find((e) => e.id === edgeId);
+    if (!edge) return false;
+    const res = reverseEdgeInList(lr.doc.edges, edgeId);
+    if (!res.ok) {
+      if (res.reason === 'not-forward') pushToast('info', '双向与无向连线没有方向可反转', 2600);
+      else if (res.reason === 'duplicate') {
+        pushToast('warning', `已存在反向连线 ${res.source} → ${res.target}，未覆盖`, 3400);
+      }
+      return false;
+    }
+    const oldBend = lr.edgeBends ? lr.edgeBends[edgeId] : null;
+    pushPast(snapshotNow());
+    const nextBends = { ...(lr.edgeBends || {}) };
+    if (oldBend) {
+      delete nextBends[edgeId];
+      nextBends[res.newId] = { ...oldBend };
+    }
+    const nextSelection =
+      lr.selection?.type === 'edge' && lr.selection.id === edgeId ? { type: 'edge', id: res.newId } : lr.selection;
+    const nextEditing = lr.editingEdgeId === edgeId ? null : lr.editingEdgeId;
+    syncState({
+      doc: { ...lr.doc, edges: res.edges },
+      edgeBends: nextBends,
+      selection: nextSelection,
+      editingEdgeId: nextEditing,
+    });
+    scheduleSave({ semantic: true, delay: 120 });
+    pushToast('success', `已反转方向：${res.source} → ${res.target}`, 2200);
+    return true;
   }
 
   function commitEdgeLabel(edgeId, label) {
@@ -2006,37 +2235,217 @@ export function useBoardStore() {
   }
 
   // ---------- 节点创建 / 连线 / 删除 ----------
+  function isNarrowWindow() {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 760px)').matches
+    );
+  }
+
+  /** 当前节点尺寸表：优先使用 Canvas 实测尺寸，未测到时回退 estimateNodeSize */
+  function currentSizesMap(nodes) {
+    const measured = canvasApiRef.current?.getMeasuredSizes?.() || {};
+    const estimates = nodeSizesMap(nodes);
+    const out = {};
+    for (const n of nodes || []) {
+      const m = measured[n.id];
+      if (m && m.width > 0 && m.height > 0) out[n.id] = { width: m.width, height: m.height };
+      else out[n.id] = estimates[n.id] || estimateNodeSize(n);
+    }
+    return out;
+  }
+
+  function livePositionsFor(nodes, positions) {
+    const out = {};
+    for (const n of nodes || []) {
+      const p = positions?.[n.id];
+      if (isFinitePos(p)) out[n.id] = { x: p.x, y: p.y };
+    }
+    return out;
+  }
+
+  function safeRectForPlacement(drawerWillOpen) {
+    const api = canvasApiRef.current;
+    if (api?.getSafeRect) {
+      try {
+        const r = api.getSafeRect({ drawerWillOpen });
+        if (r && Number.isFinite(r.left) && Number.isFinite(r.right)) return r;
+      } catch {
+        /* 回退纯函数安全区 */
+      }
+    }
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const raw = computeCanvasSafeRect({ width: w, height: h, drawerOpen: Boolean(drawerWillOpen), narrow: isNarrowWindow() });
+    // 与 Canvas measureSafeRect 同坐标系：以画布舞台左上角为原点（扣除顶栏占用的 stage top）
+    let stageTop = 0;
+    try {
+      const parsed = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--canvas-safe-top'));
+      if (Number.isFinite(parsed)) stageTop = parsed;
+    } catch {
+      stageTop = 0;
+    }
+    const top = Math.max(8, raw.top - stageTop);
+    return { ...raw, top, bottom: Math.max(top + 40, raw.bottom - stageTop) };
+  }
+
+  /** 新增落地后轻柔跟随：只平移不缩放，安全区自动扣除顶栏/底栏/即将展开的抽屉 */
+  function scheduleGentleFollow(newNodeId, sourceId) {
+    const seq = ++followSeqRef.current;
+    const raf =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : (fn) => setTimeout(fn, 16);
+    const run = () => {
+      if (seq !== followSeqRef.current || !aliveRef.current) return;
+      const cur = liveRef.current;
+      if (cur.selection?.type !== 'node' || cur.selection.id !== newNodeId) return;
+      if (!cur.doc.nodes.some((n) => n.id === newNodeId)) return;
+      if (draggingRef.current || cur.canvasMode === 'pan' || cur.spacePanning) return;
+      const api = canvasApiRef.current;
+      if (!api?.getViewport || !api?.setViewport) return;
+      const sizes = currentSizesMap(cur.doc.nodes);
+      const newRect = rectForNode(newNodeId, cur.positions, sizes);
+      if (!newRect) return;
+      const sourceRect = sourceId ? rectForNode(sourceId, cur.positions, sizes) : null;
+      const unionRect = unionRects([newRect, sourceRect]) || newRect;
+      const safeRect = safeRectForPlacement(true);
+      let vp;
+      try {
+        vp = api.getViewport();
+      } catch {
+        return;
+      }
+      if (!vp || !Number.isFinite(vp.zoom)) return;
+      const pan = computeGentlePan({
+        unionRect,
+        safeRect,
+        viewport: vp,
+        focusRect: newRect,
+        secondaryRect: sourceRect,
+        padding: 10,
+      });
+      if (Math.abs(pan.dx) < 0.05 && Math.abs(pan.dy) < 0.05) return;
+      const nextVp = {
+        x: Math.round((vp.x + pan.dx) * 100) / 100,
+        y: Math.round((vp.y + pan.dy) * 100) / 100,
+        zoom: vp.zoom,
+      };
+      let reduced = false;
+      try {
+        reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      } catch {
+        reduced = false;
+      }
+      api.setViewport(nextVp, { duration: reduced ? 0 : 280 });
+      recordViewport(nextVp);
+    };
+    raf(() => raf(() => setTimeout(run, 24)));
+  }
+
+  /** 新卡 DOM 实测尺寸回传后的二段校正：若真实尺寸引发新碰撞则静默校正坐标 */
+  function notifyNodeMeasured(nodeId, dims) {
+    const pending = pendingPlacementRef.current;
+    if (!pending || pending.nodeId !== nodeId || pending.corrected) return;
+    if (!dims || !(dims.width > 0) || !(dims.height > 0)) return;
+    if (Date.now() - pending.createdAt > 1800) {
+      pendingPlacementRef.current = null;
+      return;
+    }
+    if (draggingRef.current) return;
+    const lr = liveRef.current;
+    const curPos = lr.positions[nodeId];
+    if (!curPos || Math.abs(curPos.x - pending.placedPosition.x) > 1 || Math.abs(curPos.y - pending.placedPosition.y) > 1) {
+      pendingPlacementRef.current = null;
+      return;
+    }
+    pending.corrected = true;
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const sourceRect = pending.sourceId ? rectForNode(pending.sourceId, lr.positions, sizes) : null;
+    const others = livePositionsFor(lr.doc.nodes, lr.positions);
+    delete others[nodeId];
+    const placement = settleNewNodePlacement({
+      sourceRect,
+      newNode: { id: nodeId, width: dims.width, height: dims.height },
+      positions: others,
+      sizes,
+      direction: pending.direction,
+      mode: pending.mode,
+      preferred: pending.preferred || null,
+      sourceId: pending.sourceId,
+    });
+    const nextPositions = { ...lr.positions, ...placement.displaced, [nodeId]: placement.newPosition };
+    let changed = false;
+    for (const [id, pos] of Object.entries(nextPositions)) {
+      const old = lr.positions[id];
+      if (!old || Math.abs(old.x - pos.x) > 0.5 || Math.abs(old.y - pos.y) > 0.5) {
+        changed = true;
+        break;
+      }
+    }
+    if (changed) {
+      syncState({ positions: nextPositions });
+      scheduleSave({ positions: true, delay: 120 });
+      pending.placedPosition = placement.newPosition;
+      scheduleGentleFollow(nodeId, pending.sourceId);
+    }
+  }
+
   function addBoardNode(position) {
     const lr = liveRef.current;
     if (!lr.doc.id) return null;
     const id = findNextNodeId(lr.doc.nodes);
     const node = createNode(id);
     const own = estimateNodeSize(node);
-    const sizes = nodeSizesMap(lr.doc.nodes);
-    let base = null;
-    if (isFinitePos(position)) {
-      base = { x: position.x - own.width / 2, y: position.y - own.height / 2 };
-    } else if (canvasApiRef.current?.screenToFlowPosition && typeof window !== 'undefined') {
-      const p = canvasApiRef.current.screenToFlowPosition({
-        x: window.innerWidth / 2,
-        y: window.innerHeight / 2,
-      });
-      base = { x: p.x - own.width / 2, y: p.y - own.height / 2 };
+    const dir = layoutDirRef.current;
+    const hasExplicit = isFinitePos(position);
+    let sourceId = null;
+    let mode = 'free';
+    let preferred = null;
+    if (hasExplicit) {
+      preferred = { x: position.x - own.width / 2, y: position.y - own.height / 2 };
+    } else if (lr.selection?.type === 'node' && lr.doc.nodes.some((n) => n.id === lr.selection.id)) {
+      sourceId = lr.selection.id;
+      mode = 'free';
     } else {
-      const entries = Object.entries(lr.positions).filter(([, p]) => isFinitePos(p));
-      if (entries.length) {
-        const maxRight = Math.max(...entries.map(([nid, p]) => p.x + (sizes[nid]?.width || NODE_W)));
-        const minY = Math.min(...entries.map(([, p]) => p.y));
-        base = { x: maxRight + 96, y: minY };
-      } else {
-        base = { x: 0, y: 0 };
+      // 无选中卡片：落在当前视口可见安全区中心（自动扣除顶栏、底栏与即将展开的抽屉）
+      const api = canvasApiRef.current;
+      let vp = { x: 0, y: 0, zoom: 1 };
+      try {
+        vp = api?.getViewport?.() || vp;
+      } catch {
+        /* 使用默认视口 */
       }
+      const center = safeRectCenterToFlow({ safeRect: safeRectForPlacement(true), viewport: vp });
+      preferred = { x: center.x - own.width / 2, y: center.y - own.height / 2 };
     }
-    const step = lr.doc.nodes.length ? { dx: 0, dy: Math.round(own.height * 0.72) } : null;
-    const pos = findFreePosition(base, lr.positions, id, step, sizes, own);
+    const positionsMap = livePositionsFor(lr.doc.nodes, lr.positions);
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const sourceRect = sourceId ? rectForNode(sourceId, positionsMap, sizes) : null;
+    const placement = settleNewNodePlacement({
+      sourceRect,
+      newNode: { id, ...own },
+      positions: positionsMap,
+      sizes,
+      direction: dir,
+      mode,
+      preferred,
+      sourceId,
+    });
     pushPast(snapshotNow());
     const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node] };
-    const nextPositions = { ...lr.positions, [id]: pos };
+    const nextPositions = { ...lr.positions, ...placement.displaced, [id]: placement.newPosition };
+    pendingPlacementRef.current = {
+      nodeId: id,
+      sourceId,
+      mode,
+      direction: dir,
+      preferred,
+      placedPosition: placement.newPosition,
+      createdAt: Date.now(),
+      corrected: false,
+    };
     syncState({
       doc: nextDoc,
       positions: nextPositions,
@@ -2046,6 +2455,7 @@ export function useBoardStore() {
       editingEdgeId: null,
     });
     scheduleSave({ semantic: true, delay: 120 });
+    scheduleGentleFollow(id, sourceId);
     return id;
   }
 
@@ -2062,20 +2472,33 @@ export function useBoardStore() {
     const dir = layoutDirRef.current;
     const newId = findNextNodeId(lr.doc.nodes);
     const node = createNode(newId);
-    const sizes = nodeSizesMap(lr.doc.nodes);
     const own = estimateNodeSize(node);
-    const srcSize = estimateNodeSize(src);
-    const srcPos = lr.positions[sid] || { x: 0, y: 0 };
-    const base =
-      dir === 'TB'
-        ? { x: srcPos.x, y: srcPos.y + srcSize.height + 86 }
-        : { x: srcPos.x + srcSize.width + 108, y: srcPos.y };
-    const step = dir === 'TB' ? { dx: own.width + 40, dy: 0 } : { dx: 0, dy: own.height + 40 };
-    const pos = findFreePosition(base, lr.positions, newId, step, sizes, own);
+    const positionsMap = livePositionsFor(lr.doc.nodes, lr.positions);
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const sourceRect = rectForNode(sid, positionsMap, sizes);
+    const placement = settleNewNodePlacement({
+      sourceRect,
+      newNode: { id: newId, ...own },
+      positions: positionsMap,
+      sizes,
+      direction: dir,
+      mode: 'child',
+      sourceId: sid,
+    });
     const edge = { id: `${sid}->${newId}`, source: sid, target: newId, label: '' };
     pushPast(snapshotNow());
     const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node], edges: [...lr.doc.edges, edge] };
-    const nextPositions = { ...lr.positions, [newId]: pos };
+    const nextPositions = { ...lr.positions, ...placement.displaced, [newId]: placement.newPosition };
+    pendingPlacementRef.current = {
+      nodeId: newId,
+      sourceId: sid,
+      mode: 'child',
+      direction: dir,
+      preferred: null,
+      placedPosition: placement.newPosition,
+      createdAt: Date.now(),
+      corrected: false,
+    };
     syncState({
       doc: nextDoc,
       positions: nextPositions,
@@ -2085,6 +2508,7 @@ export function useBoardStore() {
       editingEdgeId: null,
     });
     scheduleSave({ semantic: true, delay: 120 });
+    scheduleGentleFollow(newId, sid);
     return newId;
   }
 
@@ -2101,17 +2525,20 @@ export function useBoardStore() {
     const dir = layoutDirRef.current;
     const newId = findNextNodeId(lr.doc.nodes);
     const node = createNode(newId);
-    const sizes = nodeSizesMap(lr.doc.nodes);
     const own = estimateNodeSize(node);
-    const srcSize = estimateNodeSize(src);
-    const srcPos = lr.positions[sid] || { x: 0, y: 0 };
-    const base =
-      dir === 'TB'
-        ? { x: srcPos.x + srcSize.width + 44, y: srcPos.y }
-        : { x: srcPos.x, y: srcPos.y + srcSize.height + 44 };
-    const step = dir === 'TB' ? { dx: own.width + 40, dy: 0 } : { dx: 0, dy: own.height + 40 };
-    const pos = findFreePosition(base, lr.positions, newId, step, sizes, own);
-    // 并列兄弟节点：共享选中节点的上游连线（复制相同来源与关系标签）
+    const positionsMap = livePositionsFor(lr.doc.nodes, lr.positions);
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const sourceRect = rectForNode(sid, positionsMap, sizes);
+    const placement = settleNewNodePlacement({
+      sourceRect,
+      newNode: { id: newId, ...own },
+      positions: positionsMap,
+      sizes,
+      direction: dir,
+      mode: 'sibling',
+      sourceId: sid,
+    });
+    // 并列兄弟节点：共享选中节点的上游连线（复制相同来源、关系标签与方向）
     const addedEdges = [];
     const seenSources = new Set();
     for (const e of lr.doc.edges) {
@@ -2120,11 +2547,23 @@ export function useBoardStore() {
       seenSources.add(e.source);
       const eid = `${e.source}->${newId}`;
       if (lr.doc.edges.some((x) => x.id === eid)) continue;
-      addedEdges.push({ id: eid, source: e.source, target: newId, label: e.label || '' });
+      const copy = { id: eid, source: e.source, target: newId, label: e.label || '' };
+      if (e.direction === 'both' || e.direction === 'none') copy.direction = e.direction;
+      addedEdges.push(copy);
     }
     pushPast(snapshotNow());
     const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node], edges: [...lr.doc.edges, ...addedEdges] };
-    const nextPositions = { ...lr.positions, [newId]: pos };
+    const nextPositions = { ...lr.positions, ...placement.displaced, [newId]: placement.newPosition };
+    pendingPlacementRef.current = {
+      nodeId: newId,
+      sourceId: sid,
+      mode: 'sibling',
+      direction: dir,
+      preferred: null,
+      placedPosition: placement.newPosition,
+      createdAt: Date.now(),
+      corrected: false,
+    };
     syncState({
       doc: nextDoc,
       positions: nextPositions,
@@ -2134,6 +2573,7 @@ export function useBoardStore() {
       editingEdgeId: null,
     });
     scheduleSave({ semantic: true, delay: 120 });
+    scheduleGentleFollow(newId, sid);
     return newId;
   }
 
@@ -2149,16 +2589,59 @@ export function useBoardStore() {
     const nextPositions = { ...lr.positions };
     delete nextPositions[nodeId];
     const wasSelected = lr.selection?.type === 'node' && lr.selection.id === nodeId;
+    const nextMulti = lr.multiSelection.filter((id) => id !== nodeId);
     const patch = {
       doc: { ...lr.doc, nodes: nextNodes, edges: nextEdges },
       positions: nextPositions,
       edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
+      multiSelection: nextMulti.length >= 2 ? nextMulti : [],
       editingEdgeId: null,
     };
     if (wasSelected) {
       patch.selection = null;
       patch.drawerOpen = false;
     }
+    syncState(patch);
+    scheduleSave({ semantic: true, delay: 100 });
+    return true;
+  }
+
+  /** 多选批量删除：安全确认对话框（展示卡片数与被牵连连线数） */
+  function openDeleteNodesDialog() {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const ids = sanitizeNodeIdList(lr.multiSelection);
+    if (ids.length < 2) return false;
+    const idSet = new Set(ids);
+    const edgeCount = lr.doc.edges.filter((e) => idSet.has(e.source) || idSet.has(e.target)).length;
+    setDialog({ type: 'deleteNodes', ids, count: ids.length, edgeCount });
+    return true;
+  }
+
+  /** 批量删除整组卡片及相连连线（单次 pushPast，可一步撤销） */
+  function deleteNodesByIds(ids) {
+    const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    const valid = sanitizeNodeIdList(ids);
+    if (!valid.length) return false;
+    const idSet = new Set(valid);
+    pushPast(snapshotNow());
+    const nextNodes = lr.doc.nodes.filter((n) => !idSet.has(n.id));
+    const nextEdges = lr.doc.edges.filter((e) => !idSet.has(e.source) && !idSet.has(e.target));
+    const nextPositions = { ...lr.positions };
+    for (const id of valid) delete nextPositions[id];
+    let nextSel = lr.selection;
+    if (nextSel?.type === 'node' && idSet.has(nextSel.id)) nextSel = null;
+    const nextMulti = lr.multiSelection.filter((id) => !idSet.has(id));
+    const patch = {
+      doc: { ...lr.doc, nodes: nextNodes, edges: nextEdges },
+      positions: nextPositions,
+      edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
+      selection: nextSel,
+      multiSelection: nextMulti.length >= 2 ? nextMulti : [],
+      editingEdgeId: null,
+    };
+    if (!nextSel) patch.drawerOpen = false;
     syncState(patch);
     scheduleSave({ semantic: true, delay: 100 });
     return true;
@@ -2184,8 +2667,10 @@ export function useBoardStore() {
 
   function deleteSelection() {
     const lr = liveRef.current;
+    if (!lr.doc.id) return false;
+    if (lr.multiSelection.length >= 2) return openDeleteNodesDialog();
     const sel = lr.selection;
-    if (!sel || !lr.doc.id) return false;
+    if (!sel) return false;
     if (sel.type === 'node') {
       return deleteNodeById(sel.id);
     }
@@ -2620,6 +3105,9 @@ export function useBoardStore() {
     selectedNode,
     selectedEdge,
     selection,
+    multiSelection,
+    multiSelectedCount,
+    layoutSettling,
     // 协作与同步状态
     connected,
     boardsDir,
@@ -2666,6 +3154,10 @@ export function useBoardStore() {
     selectNode,
     selectEdge,
     clearSelection,
+    setMultiSelection,
+    completeMarqueeSelection,
+    toggleNodeSelection,
+    selectAllNodes,
     handlePaneClick,
     handleEscape,
     notifyEditing,
@@ -2689,6 +3181,11 @@ export function useBoardStore() {
     consumeInspectorFocus,
     setNodeTaskDone,
     toggleTaskDone,
+    batchSetNodeColor,
+    batchSetNodeForm,
+    batchAlignNodes,
+    openDeleteNodesDialog,
+    deleteNodesByIds,
     updateCompareColumns,
     updateCompareDetails,
     swapCompareColumns,
@@ -2702,6 +3199,8 @@ export function useBoardStore() {
     updateBoardDesc,
     renameCurrentBoard,
     updateEdgeLabel,
+    updateEdgeDirection,
+    reverseEdge,
     startEdgeEdit,
     stopEdgeEdit,
     commitEdgeLabel,
@@ -2728,6 +3227,7 @@ export function useBoardStore() {
     recordViewport,
     requestFit,
     registerCanvasApi,
+    notifyNodeMeasured,
     zoomIn,
     zoomOut,
     fitCanvas,

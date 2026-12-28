@@ -181,7 +181,8 @@ kbd {
   fill: none;
   transition:
     stroke var(--dur-base) var(--ease-out),
-    stroke-width var(--dur-base) var(--ease-out);
+    stroke-width var(--dur-base) var(--ease-out),
+    filter var(--dur-base) var(--ease-out);
 }
 
 .react-flow__edge:hover .react-flow__edge-path.arch-edge-path,
@@ -195,7 +196,38 @@ kbd {
   stroke-width: 2.4;
 }
 
-/* 连线微流光：主路径（汇合/带关系标签）与选中连线呈现克制定向流光 */
+/* 无向连线悬停/选中：不跑方向流光，只做纯净描边加亮与柔光 */
+.react-flow__edge:hover .react-flow__edge-path.arch-edge-path.direction-none,
+.react-flow__edge-path.arch-edge-path.direction-none.is-hovered,
+.react-flow__edge-path.arch-edge-path.direction-none.is-selected {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--edge-active) 32%, transparent));
+}
+
+/* 精致制图开放 V 形箭头：无填充、圆头圆折，颜色/线宽与线身同步过渡 */
+.arch-edge-arrow {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  transition:
+    stroke var(--dur-base) var(--ease-out),
+    stroke-width var(--dur-base) var(--ease-out);
+}
+
+.react-flow__edge:hover .arch-edge-arrow,
+.arch-edge-arrow.is-hovered {
+  stroke: var(--edge-hover);
+  stroke-width: 2.05;
+}
+
+.arch-edge-arrow.is-selected {
+  stroke: var(--edge-active);
+  stroke-width: 2.4;
+}
+
+/* 连线微流光：默认静止；仅悬停/选中呈现方向流光（主路径极淡 0.26 静态沉默） */
 .arch-edge-flow {
   fill: none;
   stroke: var(--edge-flow);
@@ -208,7 +240,7 @@ kbd {
 }
 
 .arch-edge-flow.is-primary {
-  opacity: 0.42;
+  opacity: 0.26;
 }
 
 .react-flow__edge:hover .arch-edge-flow,
@@ -271,15 +303,22 @@ kbd {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .arch-edge-flow.is-primary,
-  .arch-edge-flow.is-selected,
-  .arch-edge-flow.is-hovered,
-  .react-flow__edge:hover .arch-edge-flow {
+  /* 默认主路径不流动，仅在悬停/选中时流动，让静止画面安静 */
+  .arch-edge-flow.direction-forward.is-selected,
+  .arch-edge-flow.direction-forward.is-hovered,
+  .react-flow__edge:hover .arch-edge-flow.direction-forward {
     animation: edgeFlowDash 2.6s linear infinite;
   }
 
-  .arch-edge-flow.is-selected {
+  .arch-edge-flow.direction-forward.is-selected {
     animation-duration: 1.4s;
+  }
+
+  /* 双向：柔和往复/呼吸微流光，一眼看出双向互动，不以单向奔跑伪装方向 */
+  .arch-edge-flow.direction-both.is-selected,
+  .arch-edge-flow.direction-both.is-hovered,
+  .react-flow__edge:hover .arch-edge-flow.direction-both {
+    animation: edgeFlowBoth 2.2s ease-in-out infinite alternate;
   }
 }
 
@@ -289,6 +328,17 @@ kbd {
   }
   to {
     stroke-dashoffset: 0;
+  }
+}
+
+@keyframes edgeFlowBoth {
+  from {
+    stroke-dashoffset: 12;
+    opacity: 0.38;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0.92;
   }
 }
 

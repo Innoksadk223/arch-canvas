@@ -6,6 +6,8 @@ export {
   DEFAULT_VIEWPORT,
   emptyLayout,
   makeEdgeId,
+  normalizeEdgeDirection,
+  EDGE_DIRECTIONS,
   sanitizeNodeId,
   sanitizeBoardId,
   normalizeNodes,

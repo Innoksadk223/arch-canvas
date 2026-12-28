@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, useEdges, useReactFlow } from '@xyflow/react';
 import { isImeComposing } from '../utils/dom.js';
 import { useHoveredEdgeId, setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
-import { computeEdgeGeometry, findNearestT, bendFromPointer, clampGrabT } from '../utils/edgeGeometry.js';
+import { computeEdgeGeometry, computeEdgeArrowGeometry, findNearestT, bendFromPointer, clampGrabT } from '../utils/edgeGeometry.js';
 
 const DRAG_THRESHOLD = 4; // 屏幕像素：移动不足阈值仍算点击（进入标签编辑）
 
@@ -34,6 +34,7 @@ export default function ArchEdge({
     onCancelEdit,
     onStartEdit,
     bend = null,
+    direction = 'forward',
     pillMeta = null,
     placement = null,
     isPanMode = false,
@@ -63,6 +64,9 @@ export default function ArchEdge({
     [sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, bendDx, bendDy],
   );
   const edgePath = geom.path;
+  const edgeDir = direction === 'both' || direction === 'none' ? direction : 'forward';
+  const arrowGeom = useMemo(() => computeEdgeArrowGeometry(geom, edgeDir), [geom, edgeDir]);
+  const trimmedPath = arrowGeom.trimmedPath || edgePath;
   const anchorX = geom.centerX;
   const anchorY = geom.centerY;
 
@@ -328,15 +332,25 @@ export default function ArchEdge({
     <>
       <BaseEdge
         id={id}
-        path={edgePath}
+        path={trimmedPath}
         interactionWidth={0}
-        className={`arch-edge-path ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
+        className={`arch-edge-path direction-${edgeDir} ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
       />
-      <path
-        d={edgePath}
-        className={`arch-edge-flow ${cleanLabel ? 'is-primary' : ''} ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
-        aria-hidden="true"
-      />
+      {edgeDir !== 'none' && (
+        <path
+          d={trimmedPath}
+          className={`arch-edge-flow direction-${edgeDir} ${cleanLabel ? 'is-primary' : ''} ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
+          aria-hidden="true"
+        />
+      )}
+      {arrowGeom.arrows.map((arrow) => (
+        <path
+          key={arrow.end}
+          d={arrow.d}
+          className={`arch-edge-arrow direction-${edgeDir} ${arrow.end === 'source' ? 'is-source' : 'is-target'} ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
+          aria-hidden="true"
+        />
+      ))}
       {showLeader && (
         <g className={`arch-edge-leader ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()} aria-hidden="true">
           <line x1={anchorX} y1={anchorY} x2={placementX} y2={placementY} />
@@ -345,7 +359,7 @@ export default function ArchEdge({
       )}
       {/* 线身抓取带：按住拖动可掰弯走线；未拖动时点击照常冒泡进编辑 */}
       <path
-        d={edgePath}
+        d={trimmedPath}
         data-edge-handle={id}
         className={`arch-edge-handle nodrag nopan${isBending ? ' is-bending' : ''}`}
         fill="none"

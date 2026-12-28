@@ -127,6 +127,7 @@ export default function ArchNode({ id, data }) {
     tags = [],
     layoutDir = 'LR',
     isSelected = false,
+    isMultiSelected = false,
     isSynced = false,
     isPanMode = false,
     isMenuOpen = false,
@@ -170,6 +171,8 @@ export default function ArchNode({ id, data }) {
   callbacksRef.current = { onEndEdit };
   const isPanModeRef = useRef(isPanMode);
   isPanModeRef.current = isPanMode;
+  const isMultiSelectedRef = useRef(isMultiSelected);
+  isMultiSelectedRef.current = isMultiSelected;
   const updateNodeInternals = useUpdateNodeInternals();
 
   const info = useMemo(
@@ -373,6 +376,10 @@ export default function ArchNode({ id, data }) {
    */
   function handleEditableClick(event, key, begin) {
     if (isPanModeRef.current) return;
+    // Shift / Cmd(Ctrl) 修饰点选交给节点统一加选/反选，不拦冒泡也不进入编辑
+    if (event && (event.shiftKey || event.metaKey || event.ctrlKey)) return;
+    // 多选批量态下不进入单卡原地编辑，也不拦截冒泡（点击交给节点选择逻辑）
+    if (isMultiSelectedRef.current) return;
     event.stopPropagation();
     const now = Date.now();
     const last = lastEditableClickRef.current;
@@ -405,7 +412,7 @@ export default function ArchNode({ id, data }) {
   }
 
   function beginEdit(field, event) {
-    if (isPanModeRef.current) return;
+    if (isPanModeRef.current || isMultiSelectedRef.current) return;
     if (event) {
       event.stopPropagation();
       event.preventDefault?.();
@@ -516,11 +523,12 @@ export default function ArchNode({ id, data }) {
 
   // ---------- 任务勾选框（乐观切换完成态，不打开抽屉、不拖卡） ----------
   function handleToggleTask(event) {
+    if (isPanModeRef.current || isMultiSelectedRef.current) return;
+    if (event && (event.shiftKey || event.metaKey || event.ctrlKey)) return;
     if (event) {
       event.stopPropagation();
       event.preventDefault?.();
     }
-    if (isPanModeRef.current) return;
     onToggleTaskDone?.(id);
   }
 
@@ -562,7 +570,7 @@ export default function ArchNode({ id, data }) {
   }
 
   function beginPointEdit(index, event) {
-    if (isPanModeRef.current) return;
+    if (isPanModeRef.current || isMultiSelectedRef.current) return;
     if (event) {
       event.stopPropagation();
       event.preventDefault?.();
@@ -576,7 +584,7 @@ export default function ArchNode({ id, data }) {
   }
 
   function openNewPoint(insertAt, event) {
-    if (isPanModeRef.current) return;
+    if (isPanModeRef.current || isMultiSelectedRef.current) return;
     if (event) {
       event.stopPropagation();
       event.preventDefault?.();
@@ -692,11 +700,11 @@ export default function ArchNode({ id, data }) {
   }
 
   function handleAddPoint(event) {
+    if (isPanModeRef.current || isMultiSelectedRef.current) return;
     if (event) {
       event.stopPropagation();
       event.preventDefault?.();
     }
-    if (isPanModeRef.current) return;
     if (editingRef.current) return;
     const base = Array.isArray(details) ? details : [];
     openNewPoint(base.length);
@@ -733,7 +741,7 @@ export default function ArchNode({ id, data }) {
   }
 
   function beginCompareEdit(side, index, event) {
-    if (isPanModeRef.current) return;
+    if (isPanModeRef.current || isMultiSelectedRef.current) return;
     if (event) {
       event.stopPropagation();
       event.preventDefault?.();
@@ -748,7 +756,7 @@ export default function ArchNode({ id, data }) {
   }
 
   function openNewCompareItem(side, insertAt, event) {
-    if (isPanModeRef.current) return;
+    if (isPanModeRef.current || isMultiSelectedRef.current) return;
     if (event) {
       event.stopPropagation();
       event.preventDefault?.();
@@ -1208,6 +1216,7 @@ export default function ArchNode({ id, data }) {
         `node-card--${form}`,
         form === 'points' ? `node-card--points-${displayLayout}` : '',
         isSelected ? 'selected' : '',
+        isMultiSelected ? 'multi-selected is-multi-selected' : '',
         isSynced ? 'is-synced' : '',
         isMenuOpen ? 'is-menu-open' : '',
         editing ? 'is-editing' : '',
@@ -1217,6 +1226,7 @@ export default function ArchNode({ id, data }) {
         .filter(Boolean)
         .join(' ')}
       data-node-id={id}
+      data-multi-selected={isMultiSelected ? 'true' : undefined}
       data-card-form={form}
       data-card-color={info.color || undefined}
       data-points-layout={form === 'points' ? displayLayout : undefined}
@@ -1324,17 +1334,17 @@ export default function ArchNode({ id, data }) {
         )}
       </div>
 
-      <div className={`node-quick ${isPanMode ? '' : 'nodrag nopan'}`.trim()}>
+      <div className={`node-quick ${isPanMode || isMultiSelected ? '' : 'nodrag nopan'}`.trim()}>
         <button
           type="button"
           className="quick-chip nodrag nopan"
           title="新增下游卡片（鼠标选中后按 Tab；键盘聚焦卡片时 Tab 切换焦点）"
-          disabled={isPanMode}
-          tabIndex={isPanMode ? -1 : undefined}
+          disabled={isPanMode || isMultiSelected}
+          tabIndex={isPanMode || isMultiSelected ? -1 : undefined}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
-            if (isPanModeRef.current) return;
+            if (isPanModeRef.current || isMultiSelectedRef.current) return;
             onQuickSerial?.(id);
           }}
           onDoubleClick={(e) => e.stopPropagation()}
@@ -1349,12 +1359,12 @@ export default function ArchNode({ id, data }) {
           type="button"
           className="quick-chip nodrag nopan"
           title="新增并列兄弟卡片（鼠标选中后按 Enter，共享上游连线；键盘聚焦卡片时 Enter/空格打开属性）"
-          disabled={isPanMode}
-          tabIndex={isPanMode ? -1 : undefined}
+          disabled={isPanMode || isMultiSelected}
+          tabIndex={isPanMode || isMultiSelected ? -1 : undefined}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
-            if (isPanModeRef.current) return;
+            if (isPanModeRef.current || isMultiSelectedRef.current) return;
             onQuickSibling?.(id);
           }}
           onDoubleClick={(e) => e.stopPropagation()}
@@ -1372,13 +1382,13 @@ export default function ArchNode({ id, data }) {
           title="更多卡片操作：形态、颜色、对照卡与删除"
           aria-haspopup="dialog"
           aria-expanded={Boolean(isMenuOpen)}
-          disabled={isPanMode}
-          tabIndex={isPanMode ? -1 : undefined}
+          disabled={isPanMode || isMultiSelected}
+          tabIndex={isPanMode || isMultiSelected ? -1 : undefined}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
-            if (isPanModeRef.current || editingRef.current) return;
+            if (isPanModeRef.current || isMultiSelectedRef.current || editingRef.current) return;
             onMenuOpenChange?.(id, !isMenuOpen);
           }}
           onDoubleClick={(e) => e.stopPropagation()}
@@ -1389,7 +1399,7 @@ export default function ArchNode({ id, data }) {
       </div>
 
       <CardMenu
-        open={Boolean(isMenuOpen) && !isPanMode && !editing}
+        open={Boolean(isMenuOpen) && !isPanMode && !isMultiSelected && !editing}
         nodeId={id}
         title={title}
         detail={detail}

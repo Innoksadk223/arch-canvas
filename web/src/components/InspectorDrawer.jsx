@@ -14,7 +14,7 @@ import {
   TrashIcon,
 } from './Icons.jsx';
 import { estimateTokens } from '../utils/tokens.js';
-import { normalizeDetailText } from '../utils/archDsl.js';
+import { normalizeDetailText, normalizeEdgeDirection } from '../utils/archDsl.js';
 import { formatUpdatedAt, isImeComposing } from '../utils/dom.js';
 import AutoGrowTextarea from './AutoGrowTextarea.jsx';
 import {
@@ -72,6 +72,18 @@ const FORM_HINTS = {
 };
 
 const COMPARE_TITLE_MAX = 12;
+
+const EDGE_DIRECTION_SEGMENTS = [
+  { value: 'forward', label: '单向 →', title: '单向连线：箭头指向终点，流光从起点滑向终点' },
+  { value: 'both', label: '双向 ↔', title: '双向连线：两端各一枚开放箭头，悬停呈双向呼吸微流光' },
+  { value: 'none', label: '无向 —', title: '无向连线：干净素线无箭头，表示弱关联' },
+];
+
+const EDGE_DIRECTION_HINTS = {
+  forward: '箭头只画在终点；流光从起点滑向终点，表示有先后或因果。',
+  both: '两端各一枚开放箭头；悬停时双向呼吸微流光，表示互相影响。',
+  none: '两端均无箭头，保持干净素线；悬停与选中只加亮描边，表示无方向关联。',
+};
 
 /** 横排标记回退纵列时，按实际内容列出具体原因；多因同时成立用「；」合并 */
 function describeHorizontalFallback(resolved) {
@@ -269,6 +281,8 @@ export default function InspectorDrawer({ store }) {
     updateBoardTitle,
     updateBoardDesc,
     updateEdgeLabel,
+    updateEdgeDirection,
+    reverseEdge,
     edgeBends,
     resetEdgeBend,
     deleteSelection,
@@ -1026,44 +1040,107 @@ export default function InspectorDrawer({ store }) {
             </section>
           ) : selectedEdge ? (
             <section key={`edge-${selectedEdge.id}`} className="insp-section" aria-label="连线属性">
-              <div className="insp-node-head">
-                <span className="insp-kicker">连线</span>
-                <span className="insp-meta">
-                  {selectedEdge.source} → {selectedEdge.target}
-                </span>
-              </div>
-              <label className="insp-field">
-                <span className="insp-label">关系标签</span>
-                <input
-                  className="insp-input"
-                  type="text"
-                  aria-label="关系标签"
-                  value={selectedEdge.label}
-                  placeholder="例如：证据汇合、条件通过"
-                  onChange={(e) => updateEdgeLabel(selectedEdge.id, e.target.value, { coalesce: true, trim: false })}
-                />
-                <span className="insp-hint">也可以直接在画布上点击连线，在浮层里修改标签。</span>
-              </label>
-              {edgeBends && edgeBends[selectedEdge.id] ? (
-                <div className="insp-field">
-                  <span className="insp-label">走线</span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-small insp-reset-bend"
-                    title="清除这条连线的手动弯折，恢复默认曲线（也可以直接双击连线）"
-                    onClick={() => resetEdgeBend(selectedEdge.id)}
-                  >
-                    <span>重置走线</span>
-                  </button>
-                  <span className="insp-hint">这条连线已手动掰弯；点「重置走线」或直接双击连线可恢复默认曲线。</span>
-                </div>
-              ) : null}
-              <div className="insp-actions">
-                <button type="button" className="btn btn-danger-ghost btn-small" onClick={() => deleteSelection()}>
-                  <TrashIcon size={13} />
-                  <span>删除这条连线</span>
-                </button>
-              </div>
+              {(() => {
+                const edgeDir = normalizeEdgeDirection(selectedEdge.direction);
+                const dirSymbol = edgeDir === 'both' ? '↔' : edgeDir === 'none' ? '—' : '→';
+                const canReverse = edgeDir === 'forward';
+                const reverseTitle = canReverse
+                  ? '反转方向：交换起点与终点，并保留弯折与标签'
+                  : '仅单向连线可反转方向；双向与无向连线没有方向可反';
+                return (
+                  <>
+                    <div className="insp-node-head">
+                      <span className="insp-kicker">连线</span>
+                      <span className="insp-meta">
+                        {selectedEdge.source} {dirSymbol} {selectedEdge.target}
+                      </span>
+                    </div>
+                    <div className="insp-field">
+                      <span className="insp-label">连线方向</span>
+                      <div className="insp-direction-row">
+                        <div
+                          className="insp-seg insp-direction-seg"
+                          data-direction={edgeDir}
+                          role="group"
+                          aria-label="连线方向"
+                        >
+                          <span className="insp-direction-indicator" aria-hidden="true" />
+                          {EDGE_DIRECTION_SEGMENTS.map((seg) => {
+                            const active = edgeDir === seg.value;
+                            return (
+                              <button
+                                key={seg.value}
+                                type="button"
+                                className={`seg-btn ${active ? 'is-active' : ''}`.trim()}
+                                data-direction={seg.value}
+                                aria-pressed={active}
+                                title={seg.title}
+                                onClick={() => updateEdgeDirection(selectedEdge.id, seg.value)}
+                              >
+                                {seg.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="insp-reverse-wrap" title={reverseTitle}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-small insp-reverse-btn"
+                            disabled={!canReverse}
+                            aria-label={canReverse ? '反转连线方向' : '当前方向不可反转'}
+                            title={reverseTitle}
+                            onClick={() => reverseEdge(selectedEdge.id)}
+                          >
+                            <SwapIcon size={13} />
+                            <span>反转方向</span>
+                          </button>
+                        </span>
+                      </div>
+                      <span className="insp-hint">{EDGE_DIRECTION_HINTS[edgeDir]}</span>
+                    </div>
+                    <label className="insp-field">
+                      <span className="insp-label">关系标签</span>
+                      <input
+                        className="insp-input"
+                        type="text"
+                        aria-label="关系标签"
+                        value={selectedEdge.label}
+                        placeholder="例如：证据汇合、条件通过"
+                        onChange={(e) =>
+                          updateEdgeLabel(selectedEdge.id, e.target.value, { coalesce: true, trim: false })
+                        }
+                      />
+                      <span className="insp-hint">也可以直接在画布上点击连线，在浮层里修改标签。</span>
+                    </label>
+                    {edgeBends && edgeBends[selectedEdge.id] ? (
+                      <div className="insp-field">
+                        <span className="insp-label">走线</span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-small insp-reset-bend"
+                          title="清除这条连线的手动弯折，恢复默认曲线（也可以直接双击连线）"
+                          onClick={() => resetEdgeBend(selectedEdge.id)}
+                        >
+                          <span>重置走线</span>
+                        </button>
+                        <span className="insp-hint">
+                          这条连线已手动掰弯；点「重置走线」或直接双击连线可恢复默认曲线。
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className="insp-actions">
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-small"
+                        onClick={() => deleteSelection()}
+                      >
+                        <TrashIcon size={13} />
+                        <span>删除这条连线</span>
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
             </section>
           ) : (
             <section key="overview" className="insp-section" aria-label="方案概览">

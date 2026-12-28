@@ -344,6 +344,46 @@ export function HandIcon({ size = 15, className = '' }) {
   );
 }
 
+/** 框选模式：虚线选框图标 */
+export function MarqueeIcon({ size = 15, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <rect x="3.8" y="4.8" width="16.4" height="14.4" rx="2.8" strokeDasharray="3 2.4" />
+      <path d="M8.2 10.2h2.4M8.2 13.8h4.4" />
+    </Svg>
+  );
+}
+
+/** 左对齐：竖向基准线 + 两条左齐横条 */
+export function AlignLeftIcon({ size = 15, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <path d="M5 4.4v15.2" />
+      <path d="M8.2 8.2h9.6M8.2 15.8h6.2" />
+    </Svg>
+  );
+}
+
+/** 顶对齐：横向基准线 + 两条顶端对齐竖条 */
+export function AlignTopIcon({ size = 15, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <path d="M4.4 5h15.2" />
+      <path d="M8.2 8.2v9.6M15.8 8.2v6.2" />
+    </Svg>
+  );
+}
+
+/** 均匀整理：三等分均匀分布 */
+export function DistributeIcon({ size = 15, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <path d="M4.4 12h15.2" />
+      <path d="M6.6 7.6v8.8M12 6.4v11.2M17.4 7.6v8.8" />
+    </Svg>
+  );
+}
+
 /** 通用卡形态图标：安静纸卡（标题 + 简介两行） */
 export function GeneralCardIcon({ size = 13, className = '' }) {
   return (

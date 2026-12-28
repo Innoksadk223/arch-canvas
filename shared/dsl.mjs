@@ -14,15 +14,44 @@
  *
  *   ## 连线
  *   n1 -> n2, n3
- *   n2, n3 -> n4 : 证据汇合
- *   n4 -> n5
+ *   n2, n3 <-> n4 : 双向对照
+ *   n4 -- n5 : 无向关联
  *
  * 统一 JSON 结构：
  *   Node  { id, title, detail, details:[], tags:[] }
- *   Edge  { id:"source->target", source, target, label }
+ *   Edge  { id:"source->target", source, target, label, direction? }
  */
 
 export const DEFAULT_VIEWPORT = Object.freeze({ x: 0, y: 0, zoom: 1 });
+
+/** 连线方向：forward 单向（默认，省略字段）/ both 双向 / none 无向 */
+export const EDGE_DIRECTIONS = Object.freeze(['forward', 'both', 'none']);
+
+/** 规范化连线方向：兼容符号写法与中文别名，非法值一律回退 forward */
+export function normalizeEdgeDirection(raw) {
+  const s = String(raw ?? '').trim();
+  if (s === 'both' || s === '<->' || s === '↔' || s === '双向') return 'both';
+  if (s === 'none' || s === '--' || s === '—' || s === '无向') return 'none';
+  return 'forward';
+}
+
+/** 方向 → 序列化符号 */
+function edgeOpForDirection(direction) {
+  if (direction === 'both') return '<->';
+  if (direction === 'none') return '--';
+  return '->';
+}
+
+/** 方向符号 → 规范化方向 */
+function edgeDirectionForOp(op) {
+  if (op === '<->' || op === '↔') return 'both';
+  if (op === '--' || op === '—') return 'none';
+  return 'forward';
+}
+
+// 连线运算符（按最长优先；`--` 需避开 Markdown 分割线 `---`）
+const EDGE_OP_RE = /<->|↔|->|→|(?<!-)--(?!-)|—/g;
+const HR_LINE_RE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 
 /** 导出给服务端/前端使用的空布局（新板或缺少 .layout.json 时的稳定空值） */
 export function emptyLayout() {
@@ -191,7 +220,10 @@ export function normalizeEdges(raw, nodeIds) {
     if (seen.has(id)) continue;
     seen.add(id);
     const label = oneLine(item.label ?? '');
-    out.push({ id, source, target, label });
+    const direction = normalizeEdgeDirection(item.direction);
+    const edge = { id, source, target, label };
+    if (direction !== 'forward') edge.direction = direction;
+    out.push(edge);
   }
   return out;
 }
@@ -425,9 +457,9 @@ export function parseArchMd(text) {
       continue;
     }
 
-    // 连线行：支持 -> 与 →，支持 : 或 ： 标签；未知二级标题段内的箭头行忽略
-    if ((line.includes('->') || line.includes('→')) && section !== 'other') {
-      lastCont = null;
+    // 连线行：支持单向 -> / →、双向 <-> / ↔、无向 -- / —，支持 : 或 ： 标签；
+    // 仅当分割后的两端都是已定义节点 id 时才成边（避免把 `---` 分割线与普通文本误判成连线）。
+    if (section !== 'other' && !HR_LINE_RE.test(line) && !/^\s*[-*+]\s/.test(line)) {
       let left = line;
       let label = '';
       const colon = line.search(/[:：]/);
@@ -435,30 +467,45 @@ export function parseArchMd(text) {
         left = line.slice(0, colon);
         label = oneLine(line.slice(colon + 1));
       }
-      const groups = left
-        .split(/\s*(?:->|→)\s*/)
-        .map((seg) =>
+      const parts = [];
+      const ops = [];
+      let cursor = 0;
+      EDGE_OP_RE.lastIndex = 0;
+      let match;
+      while ((match = EDGE_OP_RE.exec(left))) {
+        parts.push(left.slice(cursor, match.index));
+        ops.push(match[0]);
+        cursor = EDGE_OP_RE.lastIndex;
+      }
+      if (ops.length > 0) {
+        parts.push(left.slice(cursor));
+        const groups = parts.map((seg) =>
           seg
             .split(/[,，]/)
             .map((x) => sanitizeNodeId(x))
             .filter(Boolean),
         );
-      if (groups.length < 2 || groups.some((g) => g.length === 0)) continue;
-      for (let gi = 0; gi < groups.length - 1; gi++) {
-        for (const s of groups[gi]) {
-          for (const t of groups[gi + 1]) {
-            if (!nodeMap.has(s) || !nodeMap.has(t)) continue;
-            if (s === t) continue;
-            const edgeId = makeEdgeId(s, t);
-            if (edgeSeen.has(edgeId)) continue;
-            edgeSeen.add(edgeId);
-            edges.push({ id: edgeId, source: s, target: t, label });
+        if (groups.length >= 2 && !groups.some((g) => g.length === 0)) {
+          for (let gi = 0; gi < groups.length - 1; gi++) {
+            const direction = edgeDirectionForOp(ops[gi]);
+            for (const s of groups[gi]) {
+              for (const t of groups[gi + 1]) {
+                if (s === t) continue;
+                if (!nodeMap.has(s) || !nodeMap.has(t)) continue;
+                const edgeId = makeEdgeId(s, t);
+                if (edgeSeen.has(edgeId)) continue;
+                edgeSeen.add(edgeId);
+                const edge = { id: edgeId, source: s, target: t, label };
+                if (direction !== 'forward') edge.direction = direction;
+                edges.push(edge);
+              }
+            }
           }
+          lastNode = null;
+          lastCont = null;
+          continue;
         }
       }
-      lastNode = null;
-      lastCont = null;
-      continue;
     }
 
     // 未知行：忽略
@@ -548,13 +595,21 @@ export function compactEdgeLines(edges) {
   let i = 0;
   while (i < list.length) {
     const label = oneLine(list[i].label);
+    const direction = normalizeEdgeDirection(list[i].direction);
     let end = i + 1;
-    while (end < list.length && oneLine(list[end].label) === label) end++;
+    while (
+      end < list.length &&
+      oneLine(list[end].label) === label &&
+      normalizeEdgeDirection(list[end].direction) === direction
+    ) {
+      end++;
+    }
     const run = [];
     for (let k = i; k < end; k++) run.push({ s: list[k].source, t: list[k].target });
     const blocks = mergeChains(buildBlocks(run));
+    const op = edgeOpForDirection(direction);
     for (const b of blocks) {
-      let line = b.steps.map((g) => g.join(', ')).join(' -> ');
+      let line = b.steps.map((g) => g.join(', ')).join(` ${op} `);
       if (label) line += ` : ${label}`;
       lines.push(line);
     }

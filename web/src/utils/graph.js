@@ -50,12 +50,16 @@ export function cloneNodes(nodes) {
 }
 
 export function cloneEdges(edges) {
-  return (Array.isArray(edges) ? edges : []).map((e) => ({
-    id: e.id || makeEdgeId(e.source, e.target),
-    source: e.source,
-    target: e.target,
-    label: e.label ?? '',
-  }));
+  return (Array.isArray(edges) ? edges : []).map((e) => {
+    const edge = {
+      id: e.id || makeEdgeId(e.source, e.target),
+      source: e.source,
+      target: e.target,
+      label: e.label ?? '',
+    };
+    if (e.direction === 'both' || e.direction === 'none') edge.direction = e.direction;
+    return edge;
+  });
 }
 
 /** 复制连线弯折表（只保留有限数值的 dx/dy，两位小数） */

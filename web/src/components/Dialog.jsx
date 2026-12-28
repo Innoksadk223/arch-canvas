@@ -57,7 +57,7 @@ function DialogPanel({
   useEffect(() => {
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const raf = requestAnimationFrame(() => {
-      if (dialog.type === 'delete' || dialog.type === 'deleteNode' || dialog.type === 'shutdown') {
+      if (dialog.type === 'delete' || dialog.type === 'deleteNode' || dialog.type === 'deleteNodes' || dialog.type === 'shutdown') {
         if (cancelRef.current) cancelRef.current.focus();
         else dialogRef.current?.focus();
       } else if (inputRef.current) {
@@ -138,9 +138,9 @@ function DialogPanel({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [onClose, busy]);
 
-  const titleMap = { new: '新建方案', rename: '重命名方案', delete: '删除方案', deleteNode: '删除卡片', shutdown: '关闭服务' };
+  const titleMap = { new: '新建方案', rename: '重命名方案', delete: '删除方案', deleteNode: '删除卡片', deleteNodes: '批量删除卡片', shutdown: '关闭服务' };
   const title = titleMap[dialog.type] || '提示';
-  const isDelete = dialog.type === 'delete' || dialog.type === 'deleteNode';
+  const isDelete = dialog.type === 'delete' || dialog.type === 'deleteNode' || dialog.type === 'deleteNodes';
   const trimmed = value.replace(/\s+/g, ' ').trim();
 
   function requestClose() {
@@ -208,6 +208,13 @@ function DialogPanel({
             节点 <strong className="dialog-strong">{dialog.nodeId}</strong>，相连连线{' '}
             <strong className="dialog-strong">{dialog.edgeCount ?? 0} 条</strong>会一并删除。
             确认后可用 ⌘Z 撤销恢复。
+          </p>
+        )}
+        {dialog.type === 'deleteNodes' && (
+          <p id="app-dialog-desc" className="dialog-desc">
+            确定删除选中的 <strong className="dialog-strong">{dialog.count ?? 0} 张卡片</strong>吗？
+            相关连线 <strong className="dialog-strong">{dialog.edgeCount ?? 0} 条</strong>会一并删除。
+            确认后可用 ⌘Z 一步撤销恢复全部卡片、连线与坐标。
           </p>
         )}
         {isShutdown && (

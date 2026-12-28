@@ -11,6 +11,7 @@ import {
   MinusIcon,
   FitIcon,
   PointerIcon,
+  MarqueeIcon,
   HandIcon,
 } from './Icons.jsx';
 
@@ -79,15 +80,17 @@ export default function BottomDock({ store }) {
   const { zoom } = useViewport();
   const barRef = useRef(null);
   const modeRef = useRef(null);
-  // 按住空格期间 effectiveMode 实时变为 pan，胶囊跟着滑到「移动」，松开后滑回
+  // 按住空格期间 effectiveMode 实时变为 pan，胶囊跟着滑到「移动」，松开后滑回；三态：选取 / 框选 / 移动
   const activeMode =
-    effectiveMode === 'pan' || effectiveMode === 'select'
+    effectiveMode === 'pan' || effectiveMode === 'marquee' || effectiveMode === 'select'
       ? effectiveMode
       : spacePanning
         ? 'pan'
         : canvasMode === 'pan'
           ? 'pan'
-          : 'select';
+          : canvasMode === 'marquee'
+            ? 'marquee'
+            : 'select';
   const modePill = useSlidingPill(modeRef, activeMode, activeMode);
   const hasCards = doc.nodes.length > 0;
   const disabled = !doc.id;
@@ -153,10 +156,22 @@ export default function BottomDock({ store }) {
             className={`mode-btn${activeMode === 'select' ? ' is-active' : ''}`.trim()}
             aria-pressed={activeMode === 'select'}
             aria-label="选取模式（V）"
-            title="选取模式（V）：点选、拖拽与编辑卡片"
+            title="选取模式（V）：点选、拖拽与编辑卡片；Shift+拖空白可拉框；Shift/Cmd+点可加选"
             onClick={() => setCanvasMode('select')}
           >
             <PointerIcon size={15} />
+          </button>
+          <button
+            type="button"
+            data-mode="marquee"
+            data-pill-active={activeMode === 'marquee' ? 'true' : undefined}
+            className={`mode-btn${activeMode === 'marquee' ? ' is-active' : ''}`.trim()}
+            aria-pressed={activeMode === 'marquee'}
+            aria-label="框选模式（M 或 S）"
+            title="框选模式（M / S）：空白处直接拖拽拉出多选框，松手选中整批卡片"
+            onClick={() => setCanvasMode('marquee')}
+          >
+            <MarqueeIcon size={15} />
           </button>
           <button
             type="button"

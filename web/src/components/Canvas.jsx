@@ -10,7 +10,7 @@ import {
 } from '@xyflow/react';
 import ArchNode from './ArchNode.jsx';
 import ArchEdge from './ArchEdge.jsx';
-import { PlusIcon, CodeIcon, LogoIcon, HandIcon } from './Icons.jsx';
+import { PlusIcon, CodeIcon, LogoIcon, HandIcon, MarqueeIcon } from './Icons.jsx';
 import { isEditableTarget } from '../utils/dom.js';
 import { FIT_PADDING } from '../utils/viewport.js';
 import { setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
@@ -92,7 +92,8 @@ function nodeAriaLabel(n) {
 
 function edgeAriaLabel(e) {
   const label = String(e?.label || '').trim();
-  return `连线 ${e?.source || ''} 到 ${e?.target || ''}${label ? `，关系：${label}` : ''}`;
+  const dir = e?.direction === 'both' ? '双向' : e?.direction === 'none' ? '无向' : '单向';
+  return `连线 ${e?.source || ''} 到 ${e?.target || ''}（${dir}）${label ? `，关系：${label}` : ''}`;
 }
 
 /**
@@ -111,6 +112,8 @@ export default function Canvas({ store }) {
     edgeBends,
     layoutDir,
     selection,
+    multiSelection,
+    layoutSettling,
     highlightIds,
     editingEdgeId,
     viewportTarget,
@@ -126,18 +129,33 @@ export default function Canvas({ store }) {
 
   // 画布交互模式：空格按住期间 effectiveMode 也切换为 pan，使卡片/连线立即锁定、底部药丸实时高亮
   const resolvedMode =
-    effectiveMode === 'pan' || effectiveMode === 'select'
+    effectiveMode === 'pan' || effectiveMode === 'marquee' || effectiveMode === 'select'
       ? effectiveMode
       : spacePanning
         ? 'pan'
         : canvasMode === 'pan'
           ? 'pan'
-          : 'select';
+          : canvasMode === 'marquee'
+            ? 'marquee'
+            : 'select';
   const isPanMode = resolvedMode === 'pan';
+  const isMarqueeMode = resolvedMode === 'marquee';
   const isPanModeRef = useRef(isPanMode);
   isPanModeRef.current = isPanMode;
+  const resolvedModeRef = useRef(resolvedMode);
+  resolvedModeRef.current = resolvedMode;
   const [isPanning, setIsPanning] = useState(false);
   const isPanningRef = useRef(false);
+  const [marqueeRect, setMarqueeRect] = useState(null);
+  const [marqueePreviewIds, setMarqueePreviewIds] = useState([]);
+  const marqueeRef = useRef(null);
+  const suppressClickRef = useRef(false);
+  const multiDragRef = useRef(null);
+  const multiSelectionRef = useRef([]);
+  const liveMulti = Array.isArray(multiSelection) ? multiSelection : [];
+  multiSelectionRef.current = liveMulti;
+  const multiSet = useMemo(() => new Set(liveMulti), [liveMulti]);
+  const previewSet = useMemo(() => new Set(marqueePreviewIds), [marqueePreviewIds]);
   const [openMenuNodeId, setOpenMenuNodeId] = useState(null);
   // 关系标签实测尺寸（胶囊 key → {w,h}）与节点尺寸版本号：变化时触发全局标签重排
   const [pillSizes, setPillSizes] = useState({});
@@ -145,14 +163,22 @@ export default function Canvas({ store }) {
   const [dimsVersion, setDimsVersion] = useState(0);
   const measuredRef = useRef(new Map());
 
-  // 卡片快捷菜单同一时间只开一个；切方案、移动模式、节点移除时立即收起
+  // 卡片快捷菜单同一时间只开一个；切方案、移动模式、多选态、节点移除时立即收起
   useEffect(() => {
     if (isPanMode) setOpenMenuNodeId(null);
   }, [isPanMode]);
 
   useEffect(() => {
+    if (liveMulti.length >= 2) setOpenMenuNodeId(null);
+  }, [liveMulti.length]);
+
+  useEffect(() => {
     setOpenMenuNodeId(null);
     clearHoveredEdgeId();
+    marqueeRef.current = null;
+    setMarqueeRect(null);
+    setMarqueePreviewIds([]);
+    multiDragRef.current = null;
   }, [doc.id]);
 
   // 真正开始拖拽平移（isPanning）时清掉悬停高亮，避免拖拽中连线/标签闪烁；
@@ -180,6 +206,57 @@ export default function Canvas({ store }) {
     setPillSizes(next);
   }
 
+  function measureSafeRect(drawerWillOpen) {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return { left: 18, top: 74, right: 1280, bottom: 720 };
+    }
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const narrow = isNarrowViewport();
+    const rootStyle = getComputedStyle(document.documentElement);
+    const cssNum = (name, fallback) => {
+      const raw = parseFloat(rootStyle.getPropertyValue(name));
+      return Number.isFinite(raw) ? raw : fallback;
+    };
+    const side = narrow ? 10 : 18;
+    const topEl = document.querySelector('.top-chrome');
+    const dockEl = document.querySelector('.bottom-dock');
+    const inspEl = document.querySelector('.inspector');
+    const topRect = topEl ? topEl.getBoundingClientRect() : null;
+    const dockRect = dockEl ? dockEl.getBoundingClientRect() : null;
+    const top = topRect && topRect.height > 0 ? Math.min(h - 120, topRect.bottom + 10) : cssNum('--canvas-safe-top', narrow ? 100 : 74);
+    let bottom =
+      dockRect && dockRect.height > 0 && dockRect.top > top + 40
+        ? dockRect.top - 10
+        : h - cssNum('--canvas-safe-bottom', narrow ? 68 : 78);
+    let left = side;
+    let right = w - side;
+    const drawerWidth = cssNum('--drawer-width', 344);
+    if (inspEl && inspEl.getBoundingClientRect().width > 0) {
+      const ir = inspEl.getBoundingClientRect();
+      if (narrow) bottom = Math.min(bottom, ir.top - 10);
+      else right = Math.min(right, ir.left - 12);
+    } else if (drawerWillOpen) {
+      if (narrow) bottom = Math.min(bottom, h - 66 - h * 0.62 - 10);
+      else right = Math.min(right, w - side - drawerWidth - 12);
+    }
+    // React Flow 的 getViewport()/setViewport() 坐标系以画布舞台（.canvas-stage）左上角为原点；
+    // 这里把测量到的视口坐标换算成舞台局部坐标，避免顶栏高度让平移目标整体下偏。
+    const stageRect = stageRef.current?.getBoundingClientRect?.();
+    const offsetX = stageRect?.left || 0;
+    const offsetY = stageRect?.top || 0;
+    const localLeft = Math.max(8, left - offsetX);
+    const localTop = Math.max(8, top - offsetY);
+    const localRight = Math.max(localLeft + 40, right - offsetX);
+    const localBottom = Math.max(localTop + 40, bottom - offsetY);
+    return {
+      left: localLeft,
+      top: localTop,
+      right: localRight,
+      bottom: localBottom,
+    };
+  }
+
   // 把 React Flow 的实例方法交给 store（新增卡片定位、缩放按钮、排版后适应画面）
   useEffect(() => {
     storeRef.current.registerCanvasApi({
@@ -189,6 +266,14 @@ export default function Canvas({ store }) {
       zoomIn: (opts) => rf.zoomIn(opts),
       zoomOut: (opts) => rf.zoomOut(opts),
       getViewport: () => rf.getViewport(),
+      getMeasuredSizes: () => {
+        const out = {};
+        for (const [id, dims] of measuredRef.current.entries()) {
+          if (dims && dims.width > 0 && dims.height > 0) out[id] = { width: dims.width, height: dims.height };
+        }
+        return out;
+      },
+      getSafeRect: (opts = {}) => measureSafeRect(Boolean(opts?.drawerWillOpen)),
     });
   });
 
@@ -203,8 +288,10 @@ export default function Canvas({ store }) {
       },
       onEndEdit: () => storeRef.current.endInlineEdit(),
       // 卡片悬停菜单（形态 / 颜色 / 对照卡 / 删除）
-      onMenuOpenChange: (nodeId, open) =>
-        setOpenMenuNodeId((prev) => (open ? nodeId : prev === nodeId ? null : prev)),
+      onMenuOpenChange: (nodeId, open) => {
+        if (open && multiSelectionRef.current.length >= 2) return;
+        setOpenMenuNodeId((prev) => (open ? nodeId : prev === nodeId ? null : prev));
+      },
       onSetNodeForm: (nodeId, form) => storeRef.current.setNodeForm(nodeId, form),
       onSetNodeColor: (nodeId, color) => storeRef.current.setNodeColor(nodeId, color),
       // 窄屏「更多」菜单顶部「打开属性面板…」：关闭菜单并打开所选卡片的属性抽屉（inspect 页）
@@ -265,8 +352,9 @@ export default function Canvas({ store }) {
       const posX = Math.round(rawPos.x * 100) / 100;
       const posY = Math.round(rawPos.y * 100) / 100;
       const isSelected = selection?.type === 'node' && selection.id === n.id;
+      const isMultiSelected = multiSet.has(n.id) || previewSet.has(n.id);
       const isSynced = highlightIds.has(n.id);
-      const isMenuOpen = openMenuNodeId === n.id;
+      const isMenuOpen = openMenuNodeId === n.id && !isMultiSelected;
       const cached = cache.get(n.id);
       if (
         cached &&
@@ -276,6 +364,7 @@ export default function Canvas({ store }) {
         cached.data.tags === n.tags &&
         cached.data.layoutDir === layoutDir &&
         cached.data.isSelected === isSelected &&
+        cached.data.isMultiSelected === isMultiSelected &&
         cached.data.isSynced === isSynced &&
         cached.data.isMenuOpen === isMenuOpen &&
         cached.data.canvasMode === resolvedMode &&
@@ -299,6 +388,7 @@ export default function Canvas({ store }) {
           tags: n.tags,
           layoutDir,
           isSelected,
+          isMultiSelected,
           isSynced,
           isMenuOpen,
           canvasMode: resolvedMode,
@@ -340,7 +430,7 @@ export default function Canvas({ store }) {
       return nextNode;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.nodes, positions, layoutDir, selection, highlightIds, resolvedMode, openMenuNodeId]);
+  }, [doc.nodes, positions, layoutDir, selection, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId]);
 
   // 关系标签全局自动避让：所有可见胶囊（含汇合组共用胶囊 / 编辑态输入框）在同一轮确定性求解中落位，
   // 两两不重叠；节点拖动、连线弯折、增删边、改标签、实测尺寸变化都会触发重排。
@@ -381,6 +471,7 @@ export default function Canvas({ store }) {
           targetHandle: 'in',
           data: {
             label: e.label || '',
+            direction: e.direction === 'both' || e.direction === 'none' ? e.direction : 'forward',
             isSelected: selection?.type === 'edge' && selection.id === e.id,
             isEditing: editingEdgeId === e.id,
             onStartEdit: handlers.onStartEditEdge,
@@ -520,11 +611,25 @@ export default function Canvas({ store }) {
 
   function handleNodesChange(changes) {
     const positionChanges = [];
+    const multiChanges = [];
     for (const c of changes || []) {
       if (!c) continue;
       if (c.type === 'position' && c.position) {
         // 移动模式下卡片世界坐标绝不变动（任何意外的位置变更都不落地）
         if (isPanModeRef.current) continue;
+        const md = multiDragRef.current;
+        if (md) {
+          // 多选拖拽：以被拖卡片的位移差同时平移整组，其他选中卡片自己上报的位置变更忽略
+          if (c.id !== md.primaryId) continue;
+          const origin = md.origins[md.primaryId];
+          if (!origin) continue;
+          const dx = c.position.x - origin.x;
+          const dy = c.position.y - origin.y;
+          for (const [id, o] of Object.entries(md.origins)) {
+            multiChanges.push({ type: 'position', id, position: { x: o.x + dx, y: o.y + dy } });
+          }
+          continue;
+        }
         positionChanges.push(c);
       } else if (c.type === 'dimensions' && c.dimensions) {
         // 记录实测尺寸并写回缓存节点对象，下一次重建节点时不会丢失 measured
@@ -536,9 +641,11 @@ export default function Canvas({ store }) {
         if (!prev || Math.abs(prev.width - dims.width) > 0.5 || Math.abs(prev.height - dims.height) > 0.5) {
           setDimsVersion((v) => v + 1);
         }
+        storeRef.current.notifyNodeMeasured?.(c.id, dims);
       }
     }
-    if (positionChanges.length) store.applyPositionChanges(positionChanges);
+    if (multiChanges.length) store.applyPositionChanges(multiChanges);
+    else if (positionChanges.length) store.applyPositionChanges(positionChanges);
   }
 
   function handleConnect(connection) {
@@ -561,35 +668,144 @@ export default function Canvas({ store }) {
     }
   }
 
-  // ---------- 移动模式（pan）：在任何位置按下拖拽都只平移画布 ----------
-  function handleStagePointerDownCapture(event) {
-    if (!isPanMode) return;
-    if (event.button !== 0 && event.button !== 1) return;
-    if (shouldIgnorePanEvent(event.target)) return;
-    const stage = event.currentTarget;
+  // ---------- 框选（marquee）：仅在空白画布起手，不吞卡片/连线/按钮交互 ----------
+  function isBlankCanvasTarget(target) {
+    const stage = stageRef.current;
+    const el = target instanceof Element ? target : null;
+    if (!stage || !el) return false;
+    const blocked = el.closest(
+      '.react-flow__node, .react-flow__edge, .react-flow__controls, .react-flow__panel, .react-flow__minimap, .react-flow__attribution, .inspector, .bottom-dock, .multi-bar, .canvas-mode-hint, .canvas-empty, .canvas-loading, .canvas-error-banner, button, a, input, textarea, select, [role="dialog"]',
+    );
+    if (blocked) return false;
+    const flow = el.closest('.react-flow');
+    if (!flow) return false;
+    return flow.closest('.canvas-stage') === stage || el === stage;
+  }
+
+  function computeMarqueeHits(rect) {
+    const stage = stageRef.current;
+    if (!stage) return [];
+    const ids = [];
+    const nodes = stage.querySelectorAll('.react-flow__node[data-id]');
+    for (const el of nodes) {
+      const id = el.getAttribute('data-id');
+      if (!id) continue;
+      const r = el.getBoundingClientRect();
+      const overlapX = Math.min(r.right, rect.right) - Math.max(r.left, rect.left);
+      const overlapY = Math.min(r.bottom, rect.bottom) - Math.max(r.top, rect.top);
+      if (overlapX > 1 && overlapY > 1) ids.push(id);
+    }
+    return ids;
+  }
+
+  function startMarquee(event) {
+    if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    try {
-      stage.setPointerCapture?.(event.pointerId);
-    } catch {
-      /* 指针捕获不可用时仍可通过移动事件平移 */
-    }
-    const vp = rf.getViewport();
-    panRef.current = {
+    const stage = stageRef.current;
+    marqueeRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      vp: {
-        x: Number.isFinite(vp?.x) ? vp.x : 0,
-        y: Number.isFinite(vp?.y) ? vp.y : 0,
-        zoom: Number.isFinite(vp?.zoom) ? vp.zoom : 1,
-      },
       moved: false,
-      last: null,
+      previewIds: [],
     };
+    try {
+      stage?.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* 指针捕获不可用时仍可通过舞台事件继续框选 */
+    }
+    clearHoveredEdgeId();
+    setMarqueeRect({ x1: event.clientX, y1: event.clientY, x2: event.clientX, y2: event.clientY });
+    setMarqueePreviewIds([]);
+  }
+
+  function finishMarquee(event, cancelled = false) {
+    const mq = marqueeRef.current;
+    if (!mq) return;
+    if (event && mq.pointerId != null && event.pointerId != null && mq.pointerId !== event.pointerId) return;
+    marqueeRef.current = null;
+    const stage = stageRef.current;
+    if (stage && mq.pointerId != null) {
+      try {
+        if (stage.hasPointerCapture?.(mq.pointerId)) stage.releasePointerCapture(mq.pointerId);
+      } catch {
+        /* 忽略释放异常 */
+      }
+    }
+    setMarqueeRect(null);
+    setMarqueePreviewIds([]);
+    if (cancelled) return;
+    if (event) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+    }
+    suppressClickRef.current = true;
+    setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 0);
+    if (mq.moved) {
+      storeRef.current.completeMarqueeSelection?.(mq.previewIds || []);
+    } else {
+      // 框选模式下单纯点空白：取消当前选择（等同选取模式点空白）
+      storeRef.current.handlePaneClick();
+    }
+  }
+
+  // ---------- 移动模式（pan）：在任何位置按下拖拽都只平移画布 ----------
+  function handleStagePointerDownCapture(event) {
+    const mode = resolvedModeRef.current;
+    if (mode === 'pan') {
+      if (event.button !== 0 && event.button !== 1) return;
+      if (shouldIgnorePanEvent(event.target)) return;
+      const stage = event.currentTarget;
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        stage.setPointerCapture?.(event.pointerId);
+      } catch {
+        /* 指针捕获不可用时仍可通过移动事件平移 */
+      }
+      const vp = rf.getViewport();
+      panRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        vp: {
+          x: Number.isFinite(vp?.x) ? vp.x : 0,
+          y: Number.isFinite(vp?.y) ? vp.y : 0,
+          zoom: Number.isFinite(vp?.zoom) ? vp.zoom : 1,
+        },
+        moved: false,
+        last: null,
+      };
+      return;
+    }
+    // 框选模式空白处直接拖拽；选取模式 Shift+空白拖拽临时框选
+    const wantsMarquee = mode === 'marquee' || (mode === 'select' && event.shiftKey);
+    if (wantsMarquee && event.button === 0 && isBlankCanvasTarget(event.target)) {
+      startMarquee(event);
+    }
   }
 
   function handleStagePointerMove(event) {
+    const mq = marqueeRef.current;
+    if (mq) {
+      if (mq.pointerId !== event.pointerId) return;
+      const dx = event.clientX - mq.startX;
+      const dy = event.clientY - mq.startY;
+      if (!mq.moved && Math.hypot(dx, dy) < 3) return;
+      mq.moved = true;
+      const x1 = Math.min(mq.startX, event.clientX);
+      const x2 = Math.max(mq.startX, event.clientX);
+      const y1 = Math.min(mq.startY, event.clientY);
+      const y2 = Math.max(mq.startY, event.clientY);
+      setMarqueeRect({ x1, y1, x2, y2 });
+      const ids = computeMarqueeHits({ left: x1, top: y1, right: x2, bottom: y2 });
+      mq.previewIds = ids;
+      setMarqueePreviewIds(ids);
+      return;
+    }
     const pan = panRef.current;
     if (!pan || pan.pointerId !== event.pointerId) return;
     const dx = event.clientX - pan.startX;
@@ -629,20 +845,38 @@ export default function Canvas({ store }) {
   }
 
   function handleStagePointerUp(event) {
+    if (marqueeRef.current) {
+      finishMarquee(event, false);
+      return;
+    }
     finishStagePan(event);
   }
 
   function handleStagePointerCancel(event) {
+    if (marqueeRef.current) {
+      finishMarquee(event, true);
+      return;
+    }
     finishStagePan(event);
   }
 
   function handleStageLostPointerCapture(event) {
+    if (marqueeRef.current && marqueeRef.current.pointerId === event.pointerId) {
+      finishMarquee(null, false);
+      return;
+    }
     const pan = panRef.current;
     if (pan && pan.pointerId === event.pointerId) finishStagePan(null);
   }
 
-  // 移动模式下吞掉卡片/连线/画布上的点击与双击，绝不打开抽屉、退出选中或进入原地编辑
+  // 移动模式下吞掉卡片/连线/画布上的点击与双击；框选松手/点空白的合成 click 也一并吞掉
   function handleStageClickCapture(event) {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (!isPanMode) return;
     if (shouldIgnorePanEvent(event.target)) return;
     event.preventDefault();
@@ -674,6 +908,12 @@ export default function Canvas({ store }) {
     if (isEditableTarget(event.target)) return;
     blurCanvasPointerFocus(event);
     const current = storeRef.current;
+    // Shift / Cmd(Ctrl) 点选：逐张加选或反选，进入/维持多选态
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      event.stopPropagation?.();
+      current.toggleNodeSelection?.(node.id);
+      return;
+    }
     if (isNarrowViewport()) {
       // 窄屏：只选中卡片，不自动弹底部抽屉；若抽屉正开着则收起，让快捷条立即可见
       current.selectNode(node.id);
@@ -681,6 +921,34 @@ export default function Canvas({ store }) {
       return;
     }
     current.selectNode(node.id, { open: true });
+  }
+
+  function handleNodeDragStart(_event, node) {
+    setOpenMenuNodeId(null);
+    if (isPanModeRef.current) return;
+    const current = storeRef.current;
+    const multi = Array.isArray(current.multiSelection) ? current.multiSelection : [];
+    const nodeId = node?.id;
+    if (multi.length >= 2 && nodeId && multi.includes(nodeId)) {
+      const origins = {};
+      for (const id of multi) {
+        const p = current.positions?.[id];
+        if (p) origins[id] = { x: p.x, y: p.y };
+      }
+      multiDragRef.current = { primaryId: nodeId, origins };
+    } else {
+      multiDragRef.current = null;
+      if (multi.length >= 2 && nodeId && !multi.includes(nodeId)) {
+        // 拖拽未选中的卡片时收起多选，按现有单选拖拽语义处理
+        current.setMultiSelection?.([]);
+      }
+    }
+    current.handleNodeDragStart();
+  }
+
+  function handleNodeDragStop() {
+    multiDragRef.current = null;
+    storeRef.current.handleNodeDragStop();
   }
 
   function handleEdgeClick(event, edge) {
@@ -738,7 +1006,7 @@ export default function Canvas({ store }) {
   return (
     <div
       ref={stageRef}
-      className={`canvas-stage${isPanMode ? ' is-pan-mode' : ''}${isPanning ? ' is-panning' : ''}`.trim()}
+      className={`canvas-stage${isPanMode ? ' is-pan-mode' : ''}${isMarqueeMode ? ' is-marquee-mode' : ''}${isPanning ? ' is-panning' : ''}${layoutSettling ? ' is-layout-settling' : ''}`.trim()}
       data-canvas-mode={resolvedMode}
       style={isPanMode ? { cursor: isPanning ? 'grabbing' : 'grab' } : undefined}
       onPointerDownCapture={handleStagePointerDownCapture}
@@ -765,15 +1033,12 @@ export default function Canvas({ store }) {
         onEdgeMouseLeave={handleEdgeMouseLeave}
         onPaneClick={handlePaneClick}
         onMove={() => setOpenMenuNodeId((prev) => (prev ? null : prev))}
-        onNodeDragStart={() => {
-          setOpenMenuNodeId(null);
-          if (!isPanMode) store.handleNodeDragStart();
-        }}
-        onNodeDragStop={() => store.handleNodeDragStop()}
+        onNodeDragStart={handleNodeDragStart}
+        onNodeDragStop={handleNodeDragStop}
         onMoveEnd={(_event, viewport) => store.recordViewport(viewport)}
         nodesDraggable={!isPanMode}
         nodesConnectable={!isPanMode}
-        panOnDrag={true}
+        panOnDrag={resolvedMode === 'select'}
         panActivationKeyCode={null}
         connectionLineStyle={{ stroke: 'var(--edge-active)', strokeWidth: 2 }}
         ariaLabelConfig={ARIA_LABEL_CONFIG}
@@ -797,6 +1062,26 @@ export default function Canvas({ store }) {
               : '移动模式：拖拽任意位置平移画布'}
           </span>
         </div>
+      )}
+
+      {isMarqueeMode && (
+        <div className="canvas-mode-hint" role="status" aria-live="polite">
+          <MarqueeIcon size={13} />
+          <span>框选模式：空白处拖拽拉出选框，松手选中整批卡片</span>
+        </div>
+      )}
+
+      {marqueeRect && (marqueeRect.x2 - marqueeRect.x1 > 1 || marqueeRect.y2 - marqueeRect.y1 > 1) && (
+        <div
+          className="marquee-box"
+          aria-hidden="true"
+          style={{
+            left: marqueeRect.x1,
+            top: marqueeRect.y1,
+            width: marqueeRect.x2 - marqueeRect.x1,
+            height: marqueeRect.y2 - marqueeRect.y1,
+          }}
+        />
       )}
 
       {showLoading && (
