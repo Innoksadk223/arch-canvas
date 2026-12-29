@@ -1804,7 +1804,7 @@
 .node-card {
   position: relative;
   width: var(--node-width);
-  padding: 16px;
+  padding: 12px 16px;
   background: var(--surface-card);
   border: var(--card-border-w) solid var(--border-hair);
   border-radius: var(--radius-card);
@@ -1957,7 +1957,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   min-height: 18px;
 }
 
@@ -1986,7 +1986,7 @@
   line-height: 1.38;
   letter-spacing: 0.01em;
   color: var(--ink-1);
-  margin: 0 0 8px;
+  margin: 0 0 4px;
   word-break: break-word;
   overflow-wrap: break-word;
   cursor: text;
@@ -2037,7 +2037,7 @@
   line-height: 1.38;
   letter-spacing: 0.01em;
   color: var(--ink-1);
-  margin: 0 0 8px;
+  margin: 0 0 4px;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: break-word;
@@ -2058,7 +2058,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .node-tag {
@@ -2909,7 +2909,7 @@
 .node-card--compare .node-title,
 .node-card--points .node-title-input,
 .node-card--compare .node-title-input {
-  margin: 0 0 8px;
+  margin: 0 0 4px;
 }
 .node-card--points .node-desc,
 .node-card--compare .node-desc,

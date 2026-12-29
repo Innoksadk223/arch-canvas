@@ -94,7 +94,7 @@
   --danger-soft: rgba(173, 67, 46, 0.115);
   --on-danger: #fcfaf5;
 
-  --edge: rgba(45, 41, 34, 0.24);
+  --edge: #8a8479;
   --edge-hover: rgba(45, 41, 34, 0.56);
   --edge-active: #2c5f5d;
   --edge-flow: rgba(44, 95, 93, 0.52);
@@ -227,7 +227,7 @@
   --danger-soft: rgba(178, 58, 72, 0.105);
   --on-danger: #ffffff;
 
-  --edge: rgba(18, 28, 44, 0.21);
+  --edge: #7f8795;
   --edge-hover: rgba(18, 28, 44, 0.5);
   --edge-active: #2b59c3;
   --edge-flow: rgba(43, 89, 195, 0.5);
@@ -339,7 +339,7 @@
   --danger-soft: rgba(221, 123, 108, 0.16);
   --on-danger: #1a1210;
 
-  --edge: rgba(236, 233, 226, 0.22);
+  --edge: #787a7f;
   --edge-hover: rgba(236, 233, 226, 0.52);
   --edge-active: #c99c5d;
   --edge-flow: rgba(201, 156, 93, 0.62);

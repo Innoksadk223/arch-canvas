@@ -472,7 +472,7 @@ function collectSnapshot(root) {
     ok: readToken(rootStyle, '--ok', '#38694a'),
     okSoft: readToken(rootStyle, '--ok-soft', 'rgba(56, 105, 74, 0.115)'),
     questionBorderInner: readToken(rootStyle, '--question-border-inner', 'rgba(195, 154, 109, 0.36)'),
-    edge: readToken(rootStyle, '--edge', 'rgba(45, 41, 34, 0.31)'),
+    edge: readToken(rootStyle, '--edge', '#8a8479'),
     edgeHover: readToken(rootStyle, '--edge-hover', 'rgba(45, 41, 34, 0.56)'),
     edgeFlow: readToken(rootStyle, '--edge-flow', 'rgba(44, 95, 93, 0.52)'),
   };
