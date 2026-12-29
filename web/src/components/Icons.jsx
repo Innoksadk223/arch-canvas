@@ -507,3 +507,26 @@ export function BackgroundIcon({ size = 16, className = '' }) {
     </Svg>
   );
 }
+
+/** 局部聚焦：中心圆点 + 四向取景框角，表示沿上下游探索 */
+export function FocusIcon({ size = 15, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 3.6v4.1M12 16.3v4.1M3.6 12h4.1M16.3 12h4.1" />
+      <path d="M5.1 8.2V5.1h3.1M15.8 5.1h3.1v3.1M18.9 15.8v3.1h-3.1M8.2 18.9H5.1v-3.1" strokeWidth="1.55" />
+    </Svg>
+  );
+}
+
+/** 缩略导航：画布外框 + 视口小框 */
+export function MiniMapIcon({ size = 16, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.6" />
+      <rect x="6.2" y="7.4" width="4.6" height="3.1" rx="0.9" />
+      <rect x="12.4" y="9.2" width="5" height="3.4" rx="0.9" />
+      <rect x="7" y="13.2" width="6.2" height="3.1" rx="0.9" />
+    </Svg>
+  );
+}

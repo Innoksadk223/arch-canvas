@@ -5,6 +5,7 @@ import {
   BackgroundVariant,
   ConnectionMode,
   ConnectionLineType,
+  MiniMap,
   useReactFlow,
   useUpdateNodeInternals,
 } from '@xyflow/react';
@@ -17,6 +18,30 @@ import { setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
 import { computeBoardLabelLayout } from '../utils/labelLayout.js';
 import { estimateNodeSize } from '../utils/cardTypes.js';
 import { getCanvasBgConfig, useCanvasBg } from '../utils/canvasBackground.js';
+import {
+  clearSearchHighlight,
+  computeFocusScope,
+  getHoveredNodeId,
+  getLocalFocus,
+  requestLocalFocus,
+  setHoveredNodeId,
+  useLocalFocus,
+  useMinimapOpen,
+  useSearchHit,
+} from '../utils/navView.js';
+import {
+  clearFocusPulses,
+  setInkPulseDragging,
+  triggerDragPulse,
+  triggerEdgePulse,
+  triggerFocusWave,
+  triggerNodeHoverPulse,
+} from '../utils/inkPulse.js';
+
+function cssEscape(value) {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(String(value));
+  return String(value).replace(/["\\]/g, '\\$&');
+}
 
 const NODE_TYPES = { arch: ArchNode };
 const EDGE_TYPES = { arch: ArchEdge };
@@ -178,6 +203,19 @@ export default function Canvas({ store }) {
   resolvedModeRef.current = resolvedMode;
   const [isPanning, setIsPanning] = useState(false);
   const isPanningRef = useRef(false);
+  const [isNodeDragging, setIsNodeDragging] = useState(false);
+  const [isNarrowViewportState, setIsNarrowViewportState] = useState(() => isNarrowViewport());
+  const localFocus = useLocalFocus();
+  const searchHit = useSearchHit();
+  const minimapOpen = useMinimapOpen();
+  const focusScope = useMemo(
+    () => (localFocus?.centerId ? computeFocusScope(doc, localFocus.centerId) : null),
+    [doc, localFocus?.centerId],
+  );
+  const focusCenterId = focusScope?.centerId || null;
+  const searchHitNodeId = searchHit?.type === 'node' ? searchHit.id : null;
+  const searchHitEdgeId = searchHit?.type === 'edge' ? searchHit.id : null;
+  const minimapGestureRef = useRef({ active: false, suppressClick: false });
   const [marqueeRect, setMarqueeRect] = useState(null);
   const [marqueePreviewIds, setMarqueePreviewIds] = useState([]);
   const marqueeRef = useRef(null);
@@ -196,6 +234,34 @@ export default function Canvas({ store }) {
   const pillSizesRef = useRef({});
   const [dimsVersion, setDimsVersion] = useState(0);
   const measuredRef = useRef(new Map());
+
+  // 窄屏断点订阅：缩略导航据此选择紧凑尺寸
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(NARROW_VIEWPORT_QUERY);
+    const onChange = () => setIsNarrowViewportState(mq.matches);
+    onChange();
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else if (mq.removeListener) mq.removeListener(onChange);
+    };
+  }, []);
+
+  // 局部聚焦：进入/切换中心时触发一次分批流墨波；退出时清理聚焦队列与脉冲
+  useEffect(() => {
+    if (!focusCenterId) {
+      clearFocusPulses();
+      return;
+    }
+    const currentDoc = storeRef.current.doc;
+    const scope = computeFocusScope(currentDoc, focusCenterId);
+    if (scope) triggerFocusWave(focusCenterId, currentDoc.edges || [], scope.edgeIds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusCenterId, doc.id]);
+
+  useEffect(() => () => setInkPulseDragging(false), []);
 
   // 卡片快捷菜单同一时间只开一个；切方案、移动模式、多选态、节点移除时立即收起
   useEffect(() => {
@@ -258,7 +324,7 @@ export default function Canvas({ store }) {
     const inspEl = document.querySelector('.inspector');
     const topRect = topEl ? topEl.getBoundingClientRect() : null;
     const dockRect = dockEl ? dockEl.getBoundingClientRect() : null;
-    const top = topRect && topRect.height > 0 ? Math.min(h - 120, topRect.bottom + 10) : cssNum('--canvas-safe-top', narrow ? 100 : 74);
+    let top = topRect && topRect.height > 0 ? Math.min(h - 120, topRect.bottom + 10) : cssNum('--canvas-safe-top', narrow ? 100 : 74);
     let bottom =
       dockRect && dockRect.height > 0 && dockRect.top > top + 40
         ? dockRect.top - 10
@@ -273,6 +339,18 @@ export default function Canvas({ store }) {
     } else if (drawerWillOpen) {
       if (narrow) bottom = Math.min(bottom, h - 66 - h * 0.62 - 10);
       else right = Math.min(right, w - side - drawerWidth - 12);
+    }
+    // 搜索面板已展开时：拿游标/结果定位自动避开面板，不让搜索结果藏在浮层下面
+    const searchEl = typeof document !== 'undefined' ? document.querySelector('.board-search-panel') : null;
+    if (searchEl) {
+      const sr = searchEl.getBoundingClientRect();
+      if (sr.width > 0 && sr.height > 0) {
+        const midX = (left + right) / 2;
+        const candidateTop = sr.bottom + 12;
+        if (sr.left - 24 <= midX && sr.right + 24 >= midX && bottom - candidateTop >= 150) {
+          top = Math.max(top, candidateTop);
+        }
+      }
     }
     // React Flow 的 getViewport()/setViewport() 坐标系以画布舞台（.canvas-stage）左上角为原点；
     // 这里把测量到的视口坐标换算成舞台局部坐标，避免顶栏高度让平移目标整体下偏。
@@ -308,6 +386,76 @@ export default function Canvas({ store }) {
         return out;
       },
       getSafeRect: (opts = {}) => measureSafeRect(Boolean(opts?.drawerWillOpen)),
+      // 搜索定位：把节点或连线中点移到安全区中心，不遮在顶栏/底栏/抽屉/搜索面板下
+      locateEntity: (type, entityId) => {
+        const current = storeRef.current;
+        const id = String(entityId ?? '');
+        if (!id) return false;
+        let center = null;
+        if (type === 'edge') {
+          const edgeEl =
+            stageRef.current && typeof stageRef.current.querySelector === 'function'
+              ? stageRef.current.querySelector(
+                  `.react-flow__edge[data-id="${cssEscape(id)}"] .react-flow__edge-path, .react-flow__edge[data-id="${cssEscape(id)}"] .react-flow__edge-interaction`,
+                )
+              : null;
+          if (edgeEl) {
+            const r = edgeEl.getBoundingClientRect();
+            if (r.width > 0 || r.height > 0) {
+              try {
+                const p = rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+                if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) center = { x: p.x, y: p.y };
+              } catch {
+                center = null;
+              }
+            }
+          }
+          if (!center) {
+            const edge = (current.doc?.edges || []).find((e) => e.id === id);
+            if (!edge) return false;
+            const pointFor = (nid) => {
+              const pos = current.positions?.[nid];
+              if (!pos) return null;
+              const node = (current.doc?.nodes || []).find((n) => n.id === nid);
+              const m = measuredRef.current.get(nid) || (node ? estimateNodeSize(node) : { width: 232, height: 148 });
+              return { cx: pos.x + m.width / 2, cy: pos.y + m.height / 2 };
+            };
+            const a = pointFor(edge.source);
+            const b = pointFor(edge.target);
+            if (!a || !b) return false;
+            const bend = current.edgeBends?.[id];
+            center = {
+              x: (a.cx + b.cx) / 2 + (Number.isFinite(bend?.dx) ? bend.dx : 0),
+              y: (a.cy + b.cy) / 2 + (Number.isFinite(bend?.dy) ? bend.dy : 0),
+            };
+          }
+        } else {
+          const node = (current.doc?.nodes || []).find((n) => n.id === id);
+          const pos = current.positions?.[id];
+          if (!node || !pos) return false;
+          const m = measuredRef.current.get(id) || estimateNodeSize(node);
+          center = { x: pos.x + m.width / 2, y: pos.y + m.height / 2 };
+        }
+        if (!center) return false;
+        const safe = measureSafeRect(false);
+        const vp = rf.getViewport();
+        const zoom = Number.isFinite(vp?.zoom) && vp.zoom > 0 ? vp.zoom : 1;
+        const cx = (safe.left + safe.right) / 2;
+        const cy = (safe.top + safe.bottom) / 2;
+        const next = {
+          x: Math.round((cx - center.x * zoom) * 100) / 100,
+          y: Math.round((cy - center.y * zoom) * 100) / 100,
+          zoom,
+        };
+        let reducedMotion = false;
+        try {
+          reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        } catch {
+          reducedMotion = false;
+        }
+        rf.setViewport(next, { duration: reducedMotion ? 0 : 280 });
+        return true;
+      },
     });
   }, [rf]);
 
@@ -332,6 +480,16 @@ export default function Canvas({ store }) {
       onOpenInspector: (id) => {
         setOpenMenuNodeId(null);
         storeRef.current.selectNode(id, { open: true });
+      },
+      // 悬停卡片：记录悬停节点并触发相连边的单次轻扫/静态强调（触摸不触发）
+      onNodeHoverChange: (nodeId, hovered) => {
+        if (hovered) {
+          if (isPanningRef.current) return;
+          setHoveredNodeId(nodeId);
+          triggerNodeHoverPulse(nodeId, storeRef.current.doc?.edges || []);
+        } else if (getHoveredNodeId() === nodeId) {
+          setHoveredNodeId(null);
+        }
       },
       onEditCompareHeaders: (nodeId) => {
         setOpenMenuNodeId(null);
@@ -372,6 +530,27 @@ export default function Canvas({ store }) {
   // 这里做两件事：1) 缓存实测尺寸，新建节点对象时带上；2) 内容/位置未变的节点复用同一个对象。
   const rfNodeCacheRef = useRef(new Map());
 
+  // 局部聚焦角色：中心 / 上游 / 下游 / 无向 / 关联 / 退后（dim）
+  const focusRoleForNode = (nodeId) => {
+    if (!focusScope) return null;
+    if (nodeId === focusScope.centerId) return 'center';
+    if (focusScope.nodeIds && focusScope.nodeIds.has(nodeId)) {
+      const role = focusScope.nodeRoles ? focusScope.nodeRoles[nodeId] : null;
+      if (role === 'upstream' || role === 'downstream' || role === 'undirected') return role;
+      return 'related';
+    }
+    return 'dim';
+  };
+  const focusRoleForEdge = (edgeId) => {
+    if (!focusScope) return null;
+    if (focusScope.edgeIds && focusScope.edgeIds.has(edgeId)) {
+      const role = focusScope.edgeRoles ? focusScope.edgeRoles[edgeId] : null;
+      if (role === 'upstream' || role === 'downstream' || role === 'undirected') return role;
+      return 'related';
+    }
+    return 'dim';
+  };
+
   const rfNodes = useMemo(() => {
     const cache = rfNodeCacheRef.current;
     const nextIds = new Set(doc.nodes.map((n) => n.id));
@@ -389,6 +568,20 @@ export default function Canvas({ store }) {
       const isMultiSelected = multiSet.has(n.id) || previewSet.has(n.id);
       const isSynced = highlightIds.has(n.id);
       const isMenuOpen = openMenuNodeId === n.id && !isMultiSelected;
+      const focusRole = focusRoleForNode(n.id);
+      const isSearchHit = searchHitNodeId === n.id;
+      const nodeClassName =
+        [
+          isPanMode ? 'is-node-pan-locked' : '',
+          focusRole === 'center' ? 'is-focus-center' : '',
+          focusRole === 'dim' ? 'is-focus-dim' : '',
+          focusRole && focusRole !== 'center' && focusRole !== 'dim'
+            ? `is-focus-related is-focus-${focusRole}`
+            : '',
+          isSearchHit ? 'is-search-hit' : '',
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined;
       const cached = cache.get(n.id);
       if (
         cached &&
@@ -403,6 +596,9 @@ export default function Canvas({ store }) {
         cached.data.isMenuOpen === isMenuOpen &&
         cached.data.canvasMode === resolvedMode &&
         cached.data.isPanMode === isPanMode &&
+        cached.data.focusRole === focusRole &&
+        cached.data.isSearchHit === isSearchHit &&
+        cached.className === nodeClassName &&
         cached.draggable === !isPanMode &&
         cached.connectable === !isPanMode &&
         cached.position.x === posX &&
@@ -427,7 +623,10 @@ export default function Canvas({ store }) {
           isMenuOpen,
           canvasMode: resolvedMode,
           isPanMode,
+          focusRole,
+          isSearchHit,
           onMenuOpenChange: handlers.onMenuOpenChange,
+          onNodeHoverChange: handlers.onNodeHoverChange,
           onCommitField: handlers.onCommitField,
           onStartEdit: handlers.onStartEdit,
           onEndEdit: handlers.onEndEdit,
@@ -448,7 +647,7 @@ export default function Canvas({ store }) {
           onSetCompareTitles: handlers.onSetCompareTitles,
         },
         measured: measured ? { width: measured.width, height: measured.height } : undefined,
-        className: isPanMode ? 'is-node-pan-locked' : undefined,
+        className: nodeClassName,
         draggable: !isPanMode,
         selectable: false,
         connectable: !isPanMode,
@@ -458,13 +657,14 @@ export default function Canvas({ store }) {
         domAttributes: {
           'aria-roledescription': '卡片',
           'aria-keyshortcuts': 'Enter Space Delete',
+          'data-focus-role': focusRole || undefined,
         },
       };
       cache.set(n.id, nextNode);
       return nextNode;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.nodes, positions, layoutDir, selectedNodeId, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId]);
+  }, [doc.nodes, positions, layoutDir, selectedNodeId, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId, focusScope, searchHitNodeId]);
 
   // 关系标签全局自动避让：所有可见胶囊（含汇合组共用胶囊 / 编辑态输入框）在同一轮确定性求解中落位，
   // 两两不重叠；节点拖动、连线弯折、增删边、改标签、实测尺寸变化都会触发重排。
@@ -509,6 +709,14 @@ export default function Canvas({ store }) {
       const isSelected = selectedEdgeId === e.id;
       const isEditing = editingEdgeId === e.id;
       const bend = (edgeBends && edgeBends[e.id]) || null;
+      const focusRole = focusRoleForEdge(e.id);
+      const isSearchHit = searchHitEdgeId === e.id;
+      const edgeClassName =
+        focusRole === 'dim'
+          ? 'is-focus-dim'
+          : focusRole
+            ? `is-focus-related is-focus-${focusRole}`
+            : undefined;
       const cached = cache.get(e.id);
       if (
         cached &&
@@ -518,6 +726,9 @@ export default function Canvas({ store }) {
         cached.data.direction === direction &&
         cached.data.isSelected === isSelected &&
         cached.data.isEditing === isEditing &&
+        cached.data.focusRole === focusRole &&
+        cached.data.isSearchHit === isSearchHit &&
+        cached.className === edgeClassName &&
         sameBend(cached.data.bend, bend) &&
         samePillMeta(cached.data.pillMeta, meta) &&
         samePlacement(cached.data.placement, placement) &&
@@ -544,6 +755,8 @@ export default function Canvas({ store }) {
           pillMeta: meta,
           placement,
           isPanMode,
+          focusRole,
+          isSearchHit,
           onBendStart: handlers.onBendStart,
           onBendPreview: handlers.onBendPreview,
           onBendEnd: handlers.onBendEnd,
@@ -551,6 +764,7 @@ export default function Canvas({ store }) {
           onResetBend: handlers.onResetBend,
           onPillSize: handlers.onPillSize,
         },
+        className: edgeClassName,
         selectable: false,
         focusable: true,
         ariaLabel: edgeAriaLabel(e),
@@ -577,7 +791,7 @@ export default function Canvas({ store }) {
     rfEdgesPrevRef.current = out;
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.edges, selectedEdgeId, editingEdgeId, labelLayout, edgeBends, isPanMode]);
+  }, [doc.edges, selectedEdgeId, editingEdgeId, labelLayout, edgeBends, isPanMode, focusScope, searchHitEdgeId]);
 
   // 切方案/载入时应用视图：优先恢复保存的视口；没有视口时自动适应画面
   useEffect(() => {
@@ -992,6 +1206,9 @@ export default function Canvas({ store }) {
       current.toggleNodeSelection?.(node.id);
       return;
     }
+    // 局部聚焦时：点其他卡片把聚焦中心切过去（范围外自动变为聚焦新卡片）
+    const focus = getLocalFocus();
+    if (focus && focus.centerId !== node.id) requestLocalFocus(current.doc, node.id);
     if (isNarrowViewport()) {
       // 窄屏：只选中卡片，不自动弹底部抽屉；若抽屉正开着则收起，让快捷条立即可见
       current.selectNode(node.id);
@@ -1004,6 +1221,9 @@ export default function Canvas({ store }) {
   const handleNodeDragStart = useCallback((_event, node) => {
     setOpenMenuNodeId(null);
     if (isPanModeRef.current) return;
+    setHoveredNodeId(null);
+    setInkPulseDragging(true);
+    setIsNodeDragging(true);
     const current = storeRef.current;
     const multi = Array.isArray(current.multiSelection) ? current.multiSelection : [];
     const nodeId = node?.id;
@@ -1022,10 +1242,13 @@ export default function Canvas({ store }) {
       }
     }
     current.handleNodeDragStart();
+    triggerDragPulse(node?.id, current.doc?.edges || []);
   }, []);
 
   const handleNodeDragStop = useCallback(() => {
     multiDragRef.current = null;
+    setInkPulseDragging(false);
+    setIsNodeDragging(false);
     storeRef.current.handleNodeDragStop();
   }, []);
 
@@ -1082,6 +1305,97 @@ export default function Canvas({ store }) {
     storeRef.current.recordViewport(viewport);
   }, []);
 
+  // 缩略导航：拖拽超过 4px 视为平移手势，抑制随后的 onClick 定位，避免拖完又弹回点击处
+  useEffect(() => {
+    if (!minimapOpen) return undefined;
+    const onDown = (event) => {
+      const target = event.target instanceof Element ? event.target.closest('.canvas-minimap') : null;
+      if (!target) {
+        minimapGestureRef.current = { active: false, suppressClick: false };
+        return;
+      }
+      minimapGestureRef.current = { active: true, moved: false, suppressClick: false, x: event.clientX, y: event.clientY };
+    };
+    const onMove = (event) => {
+      const g = minimapGestureRef.current;
+      if (!g.active) return;
+      if (!g.moved && Math.hypot(event.clientX - g.x, event.clientY - g.y) > 4) g.moved = true;
+    };
+    const onUp = () => {
+      const g = minimapGestureRef.current;
+      if (!g.active) return;
+      g.active = false;
+      if (g.moved) {
+        g.suppressClick = true;
+        setTimeout(() => {
+          g.suppressClick = false;
+        }, 140);
+      }
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+    };
+  }, [minimapOpen]);
+
+  useEffect(() => {
+    if (!minimapOpen) return undefined;
+    const el = stageRef.current?.querySelector?.('.react-flow__minimap');
+    if (el) el.setAttribute('id', 'canvas-minimap');
+    return undefined;
+  }, [minimapOpen, doc.id]);
+
+  // 点击/轻点缩略图：把该点移到安全视口中心（避开顶栏/底栏/抽屉/搜索面板）
+  const handleMinimapClick = useCallback(
+    (_event, position) => {
+      if (minimapGestureRef.current.suppressClick) return;
+      if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return;
+      const vp = rf.getViewport();
+      const zoom = Number.isFinite(vp?.zoom) && vp.zoom > 0 ? vp.zoom : 1;
+      const safe = measureSafeRect(false);
+      const cx = (safe.left + safe.right) / 2;
+      const cy = (safe.top + safe.bottom) / 2;
+      const next = {
+        x: Math.round((cx - position.x * zoom) * 100) / 100,
+        y: Math.round((cy - position.y * zoom) * 100) / 100,
+        zoom,
+      };
+      let reducedMotion = false;
+      try {
+        reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      } catch {
+        reducedMotion = false;
+      }
+      rf.setViewport(next, { duration: reducedMotion ? 0 : 220 });
+    },
+    [rf],
+  );
+
+  // 键盘 Tab 聚焦连线：焦点落在连线元素上且为可见焦点时，触发一次流墨脉冲
+  const handleStageFocusCapture = useCallback((event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const edgeEl = target.closest('.react-flow__edge');
+    if (!edgeEl || target !== edgeEl) return;
+    let focusVisible = false;
+    try {
+      focusVisible = edgeEl.matches(':focus-visible');
+    } catch {
+      focusVisible = false;
+    }
+    if (!focusVisible) return;
+    const edgeId = edgeEl.getAttribute('data-id');
+    if (!edgeId) return;
+    const edge = (storeRef.current.doc?.edges || []).find((e) => e.id === edgeId);
+    triggerEdgePulse(edgeId, edge?.direction || 'forward');
+  }, []);
+
   const showLoadError = listLoaded && Boolean(loadError) && !loadingBoard;
   const showErrorCard = showLoadError && !doc.id;
   const showErrorBanner = showLoadError && Boolean(doc.id);
@@ -1092,14 +1406,16 @@ export default function Canvas({ store }) {
   return (
     <div
       ref={stageRef}
-      className={`canvas-stage${isPanMode ? ' is-pan-mode' : ''}${isMarqueeMode ? ' is-marquee-mode' : ''}${isPanning ? ' is-panning' : ''}${layoutSettling ? ' is-layout-settling' : ''}`.trim()}
+      className={`canvas-stage${isPanMode ? ' is-pan-mode' : ''}${isMarqueeMode ? ' is-marquee-mode' : ''}${isPanning ? ' is-panning' : ''}${isNodeDragging ? ' is-node-dragging' : ''}${layoutSettling ? ' is-layout-settling' : ''}`.trim()}
       data-canvas-mode={resolvedMode}
+      data-node-dragging={isNodeDragging ? 'true' : undefined}
       style={isPanMode ? { cursor: isPanning ? 'grabbing' : 'grab' } : undefined}
       onPointerDownCapture={handleStagePointerDownCapture}
       onPointerMove={handleStagePointerMove}
       onPointerUp={handleStagePointerUp}
       onPointerCancel={handleStagePointerCancel}
       onLostPointerCapture={handleStageLostPointerCapture}
+      onFocusCapture={handleStageFocusCapture}
       onClickCapture={handleStageClickCapture}
       onDoubleClickCapture={handleStageClickCapture}
     >
@@ -1145,6 +1461,31 @@ export default function Canvas({ store }) {
             lineWidth={canvasBgConfig.lineWidth || undefined}
             color={`var(${canvasBgConfig.colorVar})`}
             bgColor="transparent"
+          />
+        )}
+        {minimapOpen && (
+          <MiniMap
+            className="canvas-minimap"
+            position="bottom-left"
+            pannable
+            zoomable={false}
+            ariaLabel="画布缩略图：点击或拖拽可快速定位视野"
+            width={isNarrowViewportState ? 124 : 176}
+            height={isNarrowViewportState ? 84 : 112}
+            nodeBorderRadius={3}
+            nodeStrokeWidth={1.5}
+            nodeColor={(node) => {
+              const cls = typeof node?.className === 'string' ? node.className : '';
+              if (cls.includes('is-focus-center') || node?.data?.isSelected) return 'var(--minimap-node-active)';
+              if (cls.includes('is-focus-dim')) return 'var(--minimap-node-dim)';
+              return 'var(--minimap-node)';
+            }}
+            nodeStrokeColor="var(--minimap-node-stroke)"
+            bgColor="var(--minimap-bg)"
+            maskColor="var(--minimap-mask)"
+            maskStrokeColor="var(--minimap-mask-stroke)"
+            maskStrokeWidth={1.2}
+            onClick={handleMinimapClick}
           />
         )}
       </ReactFlow>

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { isEditableTarget, isImeComposing } from '../utils/dom.js';
+import { clearLocalFocus, getLocalFocus } from '../utils/navView.js';
 
 /**
  * 全局快捷键：
@@ -164,6 +165,14 @@ export function useHotkeys(store) {
       }
 
       if (key === 'Escape') {
+        if (s.editingEdgeId) {
+          s.handleEscape();
+          return;
+        }
+        if (getLocalFocus()) {
+          clearLocalFocus();
+          return;
+        }
         s.handleEscape();
       }
     }

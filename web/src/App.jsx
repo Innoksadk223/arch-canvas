@@ -7,7 +7,15 @@ import TopBar from './components/TopBar.jsx';
 import BottomDock from './components/BottomDock.jsx';
 import MultiSelectionBar from './components/MultiSelectionBar.jsx';
 import InspectorDrawer from './components/InspectorDrawer.jsx';
+import FocusBar from './components/FocusBar.jsx';
 import Toast from './components/Toast.jsx';
+import {
+  clearLocalFocus,
+  clearSearchHighlight,
+  getLocalFocus,
+  setHoveredNodeId,
+} from './utils/navView.js';
+import { clearAllInkPulses } from './utils/inkPulse.js';
 import Dialog from './components/Dialog.jsx';
 import ShutdownScreen from './components/ShutdownScreen.jsx';
 
@@ -18,6 +26,23 @@ export default function App() {
 
   const storeRef = useRef(store);
   storeRef.current = store;
+
+  // 切换画板：清空全部纯视图导航态（局部聚焦、搜索高亮、悬停态与脉冲）
+  useEffect(() => {
+    clearAllInkPulses();
+    setHoveredNodeId(null);
+    clearSearchHighlight();
+    clearLocalFocus();
+  }, [store.doc.id]);
+
+  // 聚焦中心被删除（含外部同步/撤销）时自动退出聚焦
+  useEffect(() => {
+    const focus = getLocalFocus();
+    if (!focus) return;
+    if (!(store.doc.nodes || []).some((n) => n.id === focus.centerId)) clearLocalFocus();
+  }, [store.doc.nodes]);
+
+  useEffect(() => () => clearAllInkPulses(), []);
 
   // 输入框失焦或窗口重新获得焦点后，如果之前挂起了外部更新且现在空闲，就自动应用
   useEffect(() => {
@@ -44,6 +69,7 @@ export default function App() {
         <Canvas store={store} />
         <TopBar store={store} />
         <InspectorDrawer store={store} />
+        <FocusBar store={store} />
         <MultiSelectionBar store={store} />
         <BottomDock store={store} />
         <Toast toasts={store.toasts} onDismiss={store.dismissToast} />

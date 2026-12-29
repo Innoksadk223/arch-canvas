@@ -91,7 +91,6 @@
   --edge: #8a8479;
   --edge-hover: rgba(45, 41, 34, 0.56);
   --edge-active: #2c5f5d;
-  --edge-flow: rgba(44, 95, 93, 0.52);
 
   /* 实体纸面阴影：顶缘微亮切面 + 柔和落影 */
   --shadow-xs: 0 1px 2px rgba(31, 29, 25, 0.07), inset 0 1px 0 var(--surface-highlight);
@@ -157,6 +156,22 @@
   --card-slate-border: #b8c6c1;
   --card-slate-soft: #dfe7e4;
   --card-slate-ink: #3f5a53;
+
+  /* 流墨脉冲、局部聚焦、搜索高亮与缩略导航（随主题派生） */
+  --ink-pulse-core: var(--edge-active);
+  --ink-pulse-halo: color-mix(in srgb, var(--edge-active) 42%, transparent);
+  --focus-center: var(--accent);
+  --focus-upstream: var(--warn);
+  --focus-downstream: var(--ok);
+  --focus-undirected: var(--ink-3);
+  --focus-dim-base: 0.3;
+  --minimap-bg: var(--surface-chrome-solid);
+  --minimap-node: color-mix(in srgb, var(--ink-3) 42%, var(--surface-card));
+  --minimap-node-dim: color-mix(in srgb, var(--ink-3) 20%, transparent);
+  --minimap-node-active: var(--accent);
+  --minimap-node-stroke: var(--border-mid);
+  --minimap-mask: color-mix(in srgb, var(--bg-canvas) 62%, transparent);
+  --minimap-mask-stroke: var(--border-strong);
 }
 
 /* 现代浏览器升级为物理欠阻尼弹簧 linear() 缓动（Baseline Widely Available） */
@@ -224,7 +239,6 @@
   --edge: #7f8795;
   --edge-hover: rgba(18, 28, 44, 0.5);
   --edge-active: #2b59c3;
-  --edge-flow: rgba(43, 89, 195, 0.5);
 
   --shadow-xs: 0 1px 2px rgba(17, 24, 36, 0.06), inset 0 1px 0 var(--surface-highlight);
   --shadow-tab: 0 1px 3px rgba(17, 24, 36, 0.08), 0 0 0 1px rgba(18, 28, 44, 0.05), inset 0 1px 0 var(--surface-highlight);
@@ -333,7 +347,6 @@
   --edge: #787a7f;
   --edge-hover: rgba(236, 233, 226, 0.52);
   --edge-active: #c99c5d;
-  --edge-flow: rgba(201, 156, 93, 0.62);
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 1px 0 var(--surface-highlight);
   --shadow-tab: 0 2px 5px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 252, 244, 0.06), inset 0 1px 0 var(--surface-highlight);

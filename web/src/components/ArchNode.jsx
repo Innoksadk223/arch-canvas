@@ -141,6 +141,7 @@ export default function ArchNode({ id, data }) {
     onEndEdit,
     onQuickSerial,
     onQuickSibling,
+    onNodeHoverChange,
     onOpenInspector,
     onToggleTaskDone,
     onSetNodeTaskDone,
@@ -1231,6 +1232,15 @@ export default function ArchNode({ id, data }) {
       data-card-color={info.color || undefined}
       data-points-layout={form === 'points' ? displayLayout : undefined}
       data-task-done={form === 'task' ? String(Boolean(info.taskDone)) : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'touch') return;
+        if (editingRef.current || isPanModeRef.current) return;
+        onNodeHoverChange?.(id, true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'touch') return;
+        onNodeHoverChange?.(id, false);
+      }}
     >
       <Handle
         type="target"

@@ -23,6 +23,7 @@ import { filterBoardsForSwitcher, sortBoardsForSwitcher } from '../utils/boardPr
 import useSlidingPill from '../hooks/useSlidingPill.js';
 import useAnchoredPopover from '../hooks/useAnchoredPopover.js';
 import AppearancePopover from './AppearancePopover.jsx';
+import BoardSearch from './BoardSearch.jsx';
 
 const SWITCHER_EXIT_MS = 130;
 
@@ -784,6 +785,8 @@ export default function TopBar({ store }) {
             <TrashIcon size={15} />
           </button>
         </div>
+
+        <BoardSearch store={store} />
       </div>
 
       <div className="right-cluster">

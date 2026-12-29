@@ -474,7 +474,6 @@ function collectSnapshot(root) {
     questionBorderInner: readToken(rootStyle, '--question-border-inner', 'rgba(195, 154, 109, 0.36)'),
     edge: readToken(rootStyle, '--edge', '#8a8479'),
     edgeHover: readToken(rootStyle, '--edge-hover', 'rgba(45, 41, 34, 0.56)'),
-    edgeFlow: readToken(rootStyle, '--edge-flow', 'rgba(44, 95, 93, 0.52)'),
   };
   const dark = colorLuminance(tokens.bgCanvas) < 0.35;
   const shadowColor = dark ? '#000000' : tokens.ink1;
@@ -800,19 +799,7 @@ function collectSnapshot(root) {
     const strokeWidth = px(baseStyle.strokeWidth, 1.75);
     const strokeLinecap = baseStyle.strokeLinecap || 'round';
 
-    let flow = null;
-    const flowPath = edgeEl.querySelector('path.arch-edge-flow');
-    if (flowPath && flowPath.classList.contains('is-primary')) {
-      const flowStyle = getComputedStyle(flowPath);
-      flow = {
-        d,
-        stroke: flowStyle.stroke || tokens.edgeFlow,
-        strokeWidth: px(flowStyle.strokeWidth, 1.9),
-        strokeLinecap: flowStyle.strokeLinecap || 'round',
-        dash: flowStyle.strokeDasharray && flowStyle.strokeDasharray !== 'none' ? flowStyle.strokeDasharray : '5 15',
-        opacity: px(flowStyle.opacity, 0.26),
-      };
-    }
+    // 流墨脉冲层（.arch-ink-pulse）、聚焦标记与搜索高亮均为临时视图态，不进入静态导出
 
     // 开放 V 形箭头：按渲染后的真实 path 导出，保证方向、切线角度与三主题颜色一致
     const arrows = Array.from(edgeEl.querySelectorAll('path.arch-edge-arrow')).map((arrowEl) => {
@@ -857,7 +844,6 @@ function collectSnapshot(root) {
       stroke,
       strokeWidth,
       strokeLinecap,
-      flow,
       arrows,
       leader,
     });
@@ -1191,11 +1177,6 @@ function renderEdge(edge) {
   parts.push(
     `<path class="arch-export-edge-path" d="${escapeAttr(edge.d)}" fill="none" stroke="${escapeAttr(edge.stroke)}" stroke-width="${fmt(edge.strokeWidth)}" stroke-linecap="${escapeAttr(edge.strokeLinecap)}"/>`,
   );
-  if (edge.flow) {
-    parts.push(
-      `<path d="${escapeAttr(edge.flow.d)}" fill="none" stroke="${escapeAttr(edge.flow.stroke)}" stroke-width="${fmt(edge.flow.strokeWidth)}" stroke-linecap="${escapeAttr(edge.flow.strokeLinecap)}" stroke-dasharray="${escapeAttr(edge.flow.dash)}" opacity="${fmt(edge.flow.opacity)}"/>`,
-    );
-  }
   for (const arrow of Array.isArray(edge.arrows) ? edge.arrows : []) {
     parts.push(
       `<path class="arch-export-edge-arrow" d="${escapeAttr(arrow.d)}" fill="none" stroke="${escapeAttr(arrow.stroke)}" stroke-width="${fmt(arrow.strokeWidth)}" stroke-linecap="${escapeAttr(arrow.strokeLinecap)}" stroke-linejoin="${escapeAttr(arrow.strokeLinejoin)}"/>`,
@@ -1369,10 +1350,17 @@ export async function exportCanvasImage({ format, fileName, root } = {}) {
   if (kind !== 'png' && kind !== 'svg') throw new Error('不支持导出这种格式');
 
   let snapshot;
+  const flowEl =
+    (root && typeof root.querySelector === 'function' ? root : document).querySelector?.('.react-flow') ||
+    document.querySelector('.react-flow');
   try {
+    // 导出期间临时摘掉局部聚焦、搜索高亮、悬停与脉冲等纯视图态的视觉覆盖，只输出静态图纸
+    if (flowEl) flowEl.classList.add('is-export-static');
     snapshot = collectSnapshot(root);
   } catch (err) {
     throw new Error(friendlyMessage(err));
+  } finally {
+    if (flowEl) flowEl.classList.remove('is-export-static');
   }
 
   const filename = `${id}.${kind}`;

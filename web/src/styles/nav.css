@@ -1,0 +1,944 @@
+/* ==========================================================================
+   画板导航件：全画板搜索、局部聚焦、可收起缩略导航、流墨脉冲
+   与三套主题变量（tokens.css）配合；所有动效在 prefers-reduced-motion 下退为静态。
+   ========================================================================== */
+
+/* ---------- 1) 顶栏搜索入口 ---------- */
+
+.search-entry {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.search-entry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.search-entry-btn:hover:not(:disabled) {
+  background: var(--surface-inset);
+  color: var(--ink-1);
+}
+
+.search-entry-btn.is-open {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.search-entry-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.search-entry-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.search-entry-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-3);
+  background: var(--surface-inset);
+  border: 1px solid var(--border-hair);
+  border-radius: 5px;
+  padding: 1px 4px;
+  line-height: 1.3;
+}
+
+.search-entry-btn.is-open .search-entry-kbd {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: transparent;
+}
+
+/* ---------- 2) 搜索浮层面板 ---------- */
+
+.board-search-panel {
+  position: fixed;
+  top: calc(var(--topbar-offset) + 52px);
+  left: var(--topbar-side);
+  width: min(440px, calc(100vw - 2 * var(--topbar-side)));
+  z-index: 46;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-chrome-solid);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-dialog);
+  color: var(--ink-1);
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .board-search-panel {
+    animation: searchPanelIn var(--dur-switch) var(--ease-out) both;
+  }
+}
+
+@keyframes searchPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.board-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid var(--border-hair);
+}
+
+.board-search-bar:focus-within {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.board-search-bar-icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.board-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink-1);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.board-search-input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.board-search-input::-webkit-search-cancel-button,
+.board-search-input::-webkit-search-decoration,
+.board-search-input::-webkit-search-results-button,
+.board-search-input::-webkit-search-results-decoration {
+  display: none;
+}
+
+.board-search-count {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  min-width: 2.2em;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.board-search-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.board-search-close:hover {
+  background: var(--surface-inset);
+  color: var(--ink-1);
+}
+
+.board-search-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.board-search-body {
+  max-height: min(52vh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.board-search-hint,
+.board-search-empty {
+  padding: 18px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.board-search-hint-title,
+.board-search-empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-1);
+  line-height: 1.45;
+}
+
+.board-search-hint-desc,
+.board-search-empty-desc,
+.board-search-hint-meta {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  line-height: 1.55;
+}
+
+.board-search-hint-meta {
+  margin-top: 2px;
+  font-feature-settings: 'tnum';
+}
+
+.board-search-results {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  gap: 1px;
+}
+
+.board-search-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.board-search-item:hover {
+  background: var(--surface-inset);
+}
+
+.board-search-item.is-active {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+
+.board-search-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.board-search-type {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-mid);
+  color: var(--ink-2);
+  background: var(--surface-card);
+  white-space: nowrap;
+}
+
+.board-search-type.type-edge {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: var(--accent-soft);
+}
+
+.board-search-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.board-search-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-search-item-summary {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-search-item-field {
+  font-size: 11px;
+  color: var(--ink-3);
+  border: 1px solid var(--border-hair);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.board-search-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--border-hair);
+  background: var(--surface-pill);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.board-search-hint-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.board-search-foot kbd,
+.focus-bar-exit-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--ink-2);
+  background: var(--surface-card);
+  border: 1px solid var(--border-mid);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+/* ---------- 3) 局部聚焦状态条 ---------- */
+
+.focus-bar {
+  position: fixed;
+  top: calc(var(--topbar-offset) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(720px, calc(100vw - 2 * var(--topbar-side)));
+  padding: 5px 7px 5px 11px;
+  background: var(--surface-chrome);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid var(--border-mid);
+  border-radius: 12px;
+  box-shadow: var(--shadow-float);
+  color: var(--ink-1);
+  font-size: 12.5px;
+  line-height: 1.3;
+  transition: opacity var(--dur-switch) var(--ease-out), visibility var(--dur-switch) var(--ease-out);
+}
+
+.focus-bar.is-hidden-by-search {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.focus-bar-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--focus-center);
+  flex: 0 0 auto;
+}
+
+.focus-bar-label {
+  font-weight: 650;
+  color: var(--focus-center);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.focus-bar-title {
+  font-weight: 600;
+  color: var(--ink-1);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.focus-bar-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-mid);
+  flex: 0 0 auto;
+}
+
+.focus-bar-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.focus-stat {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.focus-stat b {
+  font-weight: 650;
+  font-feature-settings: 'tnum';
+}
+
+.focus-stat[data-role='upstream'] b {
+  color: var(--focus-upstream);
+}
+
+.focus-stat[data-role='downstream'] b {
+  color: var(--focus-downstream);
+}
+
+.focus-stat[data-role='undirected'] b {
+  color: var(--focus-undirected);
+}
+
+.focus-bar-hint {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.focus-bar-hint-narrow {
+  display: none;
+}
+
+.focus-bar-exit {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-xs);
+  background: var(--surface-card);
+  color: var(--ink-1);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.focus-bar-exit:hover {
+  background: var(--surface-card-hover);
+  border-color: var(--border-strong);
+}
+
+.focus-bar-exit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- 4) 底栏聚焦 / 缩略导航按钮状态 ---------- */
+
+.dock-btn-focus.is-active,
+.dock-btn-minimap.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.dock-btn-focus.is-active:hover:not(:disabled),
+.dock-btn-minimap.is-active:hover:not(:disabled) {
+  background: var(--accent-soft-strong);
+}
+
+/* ---------- 5) 缩略导航（React Flow MiniMap） ---------- */
+
+.react-flow__minimap.canvas-minimap {
+  bottom: calc(var(--canvas-safe-bottom) - 2px);
+  left: var(--topbar-side);
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border-mid);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  background: var(--minimap-bg);
+}
+
+.react-flow__minimap.canvas-minimap svg {
+  display: block;
+  border-radius: 11px;
+}
+
+.react-flow__minimap.canvas-minimap .react-flow__minimap-mask {
+  stroke: var(--minimap-mask-stroke);
+  stroke-width: 1.2;
+}
+
+.react-flow__minimap.canvas-minimap .react-flow__minimap-node {
+  transition: fill var(--dur-base) var(--ease-out);
+}
+
+/* ---------- 6) 局部聚焦视图态（不写入文档；导出时由 .is-export-static 整体摘除） ---------- */
+
+.react-flow:not(.is-export-static) .react-flow__node.is-focus-dim {
+  filter: saturate(0.28);
+}
+
+.react-flow:not(.is-export-static) .react-flow__node.is-focus-dim .node-card {
+  box-shadow: var(--shadow-xs);
+}
+
+.react-flow:not(.is-export-static) .react-flow__node.is-focus-dim:hover {
+  filter: saturate(0.72);
+}
+
+.react-flow:not(.is-export-static) .react-flow__node.is-focus-center .node-card {
+  outline: 3px solid var(--focus-center);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px color-mix(in srgb, var(--focus-center) 16%, transparent), var(--shadow-card-hover);
+}
+
+.react-flow:not(.is-export-static) .react-flow__node.is-focus-related.is-focus-upstream .node-card {
+  outline: 2px dashed var(--focus-upstream);
+  outline-offset: 3px;
+}
+
+.react-flow:not(.is-export-static) .react-flow__node.is-focus-related.is-focus-downstream .node-card {
+  outline: 2px solid var(--focus-downstream);
+  outline-offset: 3px;
+}
+
+.react-flow:not(.is-export-static) .react-flow__node.is-focus-related.is-focus-undirected .node-card {
+  outline: 2px dotted var(--focus-undirected);
+  outline-offset: 3px;
+}
+
+.react-flow:not(.is-export-static)
+  .react-flow__node.is-focus-related:not(.is-focus-upstream):not(.is-focus-downstream):not(.is-focus-undirected)
+  .node-card {
+  outline: 2px solid var(--focus-center);
+  outline-offset: 3px;
+}
+
+.react-flow:not(.is-export-static) .react-flow__edge.is-focus-dim .arch-edge-path,
+.react-flow:not(.is-export-static) .react-flow__edge.is-focus-dim .arch-edge-arrow {
+  opacity: 0.38;
+}
+
+.react-flow:not(.is-export-static) .react-flow__edge.is-focus-dim .arch-edge-leader {
+  opacity: 0.3;
+}
+
+.react-flow:not(.is-export-static) .react-flow__edge.is-focus-related .arch-edge-path {
+  stroke-width: 2;
+}
+
+.edge-label-pill.is-focus-dim {
+  filter: saturate(0.25);
+  border-color: var(--border-hair);
+  box-shadow: var(--shadow-xs);
+}
+
+.edge-label-pill.is-focus-upstream {
+  outline: 1.5px dashed var(--focus-upstream);
+  outline-offset: 1px;
+}
+
+.edge-label-pill.is-focus-downstream {
+  outline: 1.5px solid var(--focus-downstream);
+  outline-offset: 1px;
+}
+
+.edge-label-pill.is-focus-undirected {
+  outline: 1.5px dotted var(--focus-undirected);
+  outline-offset: 1px;
+}
+
+.edge-label-pill.is-focus-related {
+  outline: 1.5px solid var(--focus-center);
+  outline-offset: 1px;
+}
+
+/* 聚焦关系描边：叠加在原连线静态色之上，线型本身也是非颜色线索 */
+.arch-edge-focus-mark {
+  fill: none;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.arch-edge-focus-mark.role-upstream {
+  stroke: var(--focus-upstream);
+  stroke-width: 2.4;
+  stroke-dasharray: 8 5;
+}
+
+.arch-edge-focus-mark.role-downstream {
+  stroke: var(--focus-downstream);
+  stroke-width: 2.4;
+}
+
+.arch-edge-focus-mark.role-undirected {
+  stroke: var(--focus-undirected);
+  stroke-width: 2.2;
+  stroke-dasharray: 2 5;
+}
+
+.arch-edge-focus-mark.role-related {
+  stroke: var(--focus-center);
+  stroke-width: 2.2;
+}
+
+/* ---------- 7) 搜索高亮（临时视图态） ---------- */
+
+.react-flow:not(.is-export-static) .react-flow__node.is-search-hit .node-card {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 7px var(--accent-soft), var(--shadow-card-hover);
+}
+
+.arch-edge-search-hit {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 6;
+  stroke-linecap: round;
+  opacity: 0.26;
+  pointer-events: none;
+}
+
+.arch-edge-node-hover-mark {
+  fill: none;
+  stroke: var(--edge-active);
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow:not(.is-export-static) .react-flow__node.is-search-hit .node-card {
+    animation: searchNodeHit 1.5s var(--ease-out) both;
+  }
+
+  .arch-edge-search-hit {
+    animation: searchEdgeHit 1.5s var(--ease-out) both;
+  }
+}
+
+@keyframes searchNodeHit {
+  0% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 24%, transparent), var(--shadow-card-hover);
+  }
+
+  70% {
+    box-shadow: 0 0 0 6px var(--accent-soft), var(--shadow-card-hover);
+  }
+
+  100% {
+    box-shadow: 0 0 0 7px var(--accent-soft), var(--shadow-card-hover);
+  }
+}
+
+@keyframes searchEdgeHit {
+  0% {
+    opacity: 0.52;
+  }
+
+  60% {
+    opacity: 0.36;
+  }
+
+  100% {
+    opacity: 0.24;
+  }
+}
+
+/* ---------- 8) 流墨脉冲（替代旧 edgeFlow 动态虚线；默认不渲染） ---------- */
+
+.arch-ink-pulse {
+  pointer-events: none;
+}
+
+.ink-pulse-layer {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: var(--ink-len) var(--ink-gap);
+  stroke-dashoffset: var(--ink-from);
+  opacity: 0;
+}
+
+.ink-pulse-core {
+  stroke: var(--ink-pulse-core);
+  stroke-width: 2.2;
+  --ink-opacity: 0.95;
+}
+
+.ink-pulse-halo {
+  stroke: var(--ink-pulse-halo);
+  stroke-width: 5.5;
+  --ink-opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .arch-ink-pulse.is-once .ink-pulse-layer {
+    animation-name: inkSweep;
+    animation-duration: var(--ink-dur);
+    animation-delay: var(--ink-delay, 0ms);
+    animation-timing-function: cubic-bezier(0.3, 0.05, 0.3, 1);
+    animation-fill-mode: both;
+  }
+
+  .arch-ink-pulse.is-selected-cycle.direction-forward .ink-pulse-layer,
+  .arch-ink-pulse.is-selected-cycle.direction-none .ink-pulse-layer {
+    animation: inkCycleSweep 3.4s cubic-bezier(0.3, 0.05, 0.3, 1) infinite;
+  }
+
+  .arch-ink-pulse.is-selected-cycle.direction-both .ink-pulse-layer.trail-a {
+    animation: inkCycleA 5.4s cubic-bezier(0.3, 0.05, 0.3, 1) infinite;
+  }
+
+  .arch-ink-pulse.is-selected-cycle.direction-both .ink-pulse-layer.trail-b {
+    animation: inkCycleB 5.4s cubic-bezier(0.3, 0.05, 0.3, 1) infinite;
+  }
+}
+
+@keyframes inkSweep {
+  0% {
+    stroke-dashoffset: var(--ink-from);
+    opacity: 0;
+  }
+
+  10% {
+    opacity: var(--ink-opacity);
+  }
+
+  82% {
+    opacity: var(--ink-opacity);
+  }
+
+  100% {
+    stroke-dashoffset: var(--ink-to);
+    opacity: 0;
+  }
+}
+
+@keyframes inkCycleSweep {
+  0% {
+    stroke-dashoffset: var(--ink-from);
+    opacity: 0;
+  }
+
+  4% {
+    opacity: var(--ink-opacity);
+  }
+
+  34% {
+    stroke-dashoffset: var(--ink-to);
+    opacity: var(--ink-opacity);
+  }
+
+  41%,
+  100% {
+    stroke-dashoffset: var(--ink-to);
+    opacity: 0;
+  }
+}
+
+@keyframes inkCycleA {
+  0% {
+    stroke-dashoffset: var(--ink-from);
+    opacity: 0;
+  }
+
+  3% {
+    opacity: var(--ink-opacity);
+  }
+
+  21% {
+    stroke-dashoffset: var(--ink-to);
+    opacity: var(--ink-opacity);
+  }
+
+  25%,
+  100% {
+    stroke-dashoffset: var(--ink-to);
+    opacity: 0;
+  }
+}
+
+@keyframes inkCycleB {
+  0%,
+  50% {
+    stroke-dashoffset: var(--ink-from);
+    opacity: 0;
+  }
+
+  53% {
+    opacity: var(--ink-opacity);
+  }
+
+  71% {
+    stroke-dashoffset: var(--ink-to);
+    opacity: var(--ink-opacity);
+  }
+
+  75%,
+  100% {
+    stroke-dashoffset: var(--ink-to);
+    opacity: 0;
+  }
+}
+
+/* ---------- 9) 导出静态清理 ---------- */
+
+.react-flow.is-export-static .arch-ink-pulse,
+.react-flow.is-export-static .arch-edge-focus-mark,
+.react-flow.is-export-static .arch-edge-search-hit,
+.react-flow.is-export-static .arch-edge-node-hover-mark {
+  display: none;
+}
+
+.react-flow.is-export-static .react-flow__node,
+.react-flow.is-export-static .react-flow__edge {
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arch-ink-pulse {
+    display: none;
+  }
+}
+
+/* ---------- 10) 窄屏适配 ---------- */
+
+@media (max-width: 1100px) {
+  .search-entry-kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .search-entry-label {
+    display: none;
+  }
+
+  .search-entry-btn {
+    width: 31px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 760px) {
+  .board-search-panel {
+    top: 102px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    border-radius: 14px;
+  }
+
+  .board-search-body {
+    max-height: 46vh;
+  }
+
+  .board-search-item-field {
+    display: none;
+  }
+
+  .board-search-foot {
+    gap: 3px 8px;
+    font-size: 11px;
+  }
+
+  .focus-bar {
+    top: 102px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    max-width: none;
+    padding: 4px 6px 4px 9px;
+    gap: 6px;
+  }
+
+  .focus-bar-title {
+    max-width: 110px;
+  }
+
+  .focus-bar-hint {
+    display: none;
+  }
+
+  .focus-bar-hint-wide {
+    display: none;
+  }
+
+  .focus-bar-hint-narrow {
+    display: inline;
+  }
+
+  .focus-stat {
+    font-size: 11.5px;
+  }
+
+  .focus-bar-stats {
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .focus-bar-exit-kbd {
+    display: none;
+  }
+
+  .react-flow__minimap.canvas-minimap {
+    bottom: calc(var(--canvas-safe-bottom) + 2px);
+    left: 10px;
+  }
+}

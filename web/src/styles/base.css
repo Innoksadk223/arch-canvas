@@ -207,7 +207,6 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
 
 .react-flow__edge-path.arch-edge-path,
 .arch-edge-arrow,
-.arch-edge-flow,
 .react-flow__connection-path {
   stroke-linecap: round;
   fill: none;
@@ -234,9 +233,6 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
 .arch-edge-arrow.is-selected,
 .react-flow__edge.is-selected .arch-edge-arrow,
 .react-flow__edge.is-selected .react-flow__edge-path.arch-edge-path,
-.react-flow__edge:hover .arch-edge-flow:not(.is-selected),
-.arch-edge-flow.is-selected,
-.arch-edge-flow.is-hovered:not(.is-selected),
 .react-flow__edge:has(.arch-edge-handle.is-bending) .react-flow__edge-path.arch-edge-path,
 .arch-edge-leader.is-selected line,
 .arch-edge-leader.is-hovered line,
@@ -245,8 +241,7 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
 .arch-edge-leader.is-hovered circle,
 .react-flow__edge:hover .arch-edge-leader circle,
 .react-flow__connection-path,
-.react-flow__edge:focus-visible .react-flow__edge-path.arch-edge-path,
-.react-flow__edge:focus-visible .arch-edge-flow {
+.react-flow__edge:focus-visible .react-flow__edge-path.arch-edge-path {
   stroke: var(--edge-active);
 }
 
@@ -266,7 +261,6 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
 /* 精致制图开放 V 形箭头：无填充、圆头圆折，颜色/线宽与线身同步过渡 */
 
 .arch-edge-arrow,
-.arch-edge-flow,
 .arch-edge-leader,
 .react-flow__edgelabel-renderer {
   pointer-events: none;
@@ -283,27 +277,6 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--edge-active) 30%, transparent));
 }
 
-/* 连线微流光：默认静止；仅悬停/选中呈现方向流光（主路径极淡 0.26 静态沉默） */
-
-.arch-edge-flow {
-  stroke: var(--edge-flow);
-  stroke-width: 1.9;
-  stroke-dasharray: 5 15;
-  opacity: 0;
-  transition: opacity var(--dur-base) var(--ease-out);
-}
-
-.arch-edge-flow.is-primary {
-  opacity: 0.26;
-}
-
-.react-flow__edge:hover .arch-edge-flow:not(.is-selected),
-.arch-edge-flow.is-selected,
-.arch-edge-flow.is-hovered:not(.is-selected) {
-  opacity: 0.85;
-  stroke-width: 2.2;
-}
-
 /* 线身抓取带：按住线身拖动可掰弯走线（两端仍锚在原节点手柄）；未拖动时点击照常进入标签编辑 */
 
 .arch-edge-handle {
@@ -313,8 +286,7 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
   touch-action: none;
 }
 
-.react-flow__edge:has(.arch-edge-handle.is-bending) .react-flow__edge-path.arch-edge-path,
-.react-flow__edge:focus-visible .arch-edge-flow {
+.react-flow__edge:has(.arch-edge-handle.is-bending) .react-flow__edge-path.arch-edge-path {
   stroke-width: 2.4;
 }
 
@@ -341,50 +313,6 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
   opacity: 0.95;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  /* 默认主路径不流动，仅在悬停/选中时流动，让静止画面安静 */
-
-  .arch-edge-flow.direction-forward.is-selected,
-  .arch-edge-flow.direction-forward.is-hovered,
-  .react-flow__edge:hover .arch-edge-flow.direction-forward {
-    animation: edgeFlowDash 2.6s linear infinite;
-  }
-
-  .arch-edge-flow.direction-forward.is-selected {
-    animation-duration: 1.4s;
-  }
-
-  /* 双向：柔和往复/呼吸微流光，一眼看出双向互动，不以单向奔跑伪装方向 */
-
-  .arch-edge-flow.direction-both.is-selected,
-  .arch-edge-flow.direction-both.is-hovered,
-  .react-flow__edge:hover .arch-edge-flow.direction-both {
-    animation: edgeFlowBoth 2.2s ease-in-out infinite alternate;
-  }
-}
-
-@keyframes edgeFlowDash {
-  from {
-    stroke-dashoffset: 40;
-  }
-
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes edgeFlowBoth {
-  from {
-    stroke-dashoffset: 12;
-    opacity: 0.38;
-  }
-
-  to {
-    stroke-dashoffset: 0;
-    opacity: 0.92;
-  }
-}
-
 .react-flow__connection-path {
   stroke-width: 2.1;
   stroke-dasharray: 6 6;
@@ -392,7 +320,17 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
 
 @media (prefers-reduced-motion: no-preference) {
   .react-flow__connection-path {
-    animation: edgeFlowDash 0.9s linear infinite;
+    animation: connectionDash 0.9s linear infinite;
+  }
+}
+
+@keyframes connectionDash {
+  from {
+    stroke-dashoffset: 40;
+  }
+
+  to {
+    stroke-dashoffset: 0;
   }
 }
 
@@ -484,9 +422,6 @@ React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
   stroke-width: 3;
 }
 
-.react-flow__edge:focus-visible .arch-edge-flow {
-  opacity: 0.9;
-}
 
 @media (forced-colors: active) {
   .react-flow__node:focus-visible .node-card,

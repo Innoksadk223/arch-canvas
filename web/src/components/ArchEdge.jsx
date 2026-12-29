@@ -3,11 +3,22 @@ import { BaseEdge, EdgeLabelRenderer, useEdges, useReactFlow } from '@xyflow/rea
 import { isImeComposing } from '../utils/dom.js';
 import { useHoveredEdgeId, setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
 import { computeEdgeGeometry, computeEdgeArrowGeometry, findNearestT, bendFromPointer, clampGrabT } from '../utils/edgeGeometry.js';
+import {
+  INK_PULSE_LEN,
+  INK_PULSE_HALO_LEN,
+  approximateCubicLength,
+  pulseDurationMs,
+  splitCubicFromCenter,
+  triggerEdgePulse,
+  useEdgePulse,
+  usePrefersReducedMotion,
+} from '../utils/inkPulse.js';
+import { useHoveredNodeId } from '../utils/navView.js';
 
 const DRAG_THRESHOLD = 4; // 屏幕像素：移动不足阈值仍算点击（进入标签编辑）
 
 /**
- * 自定义连线：克制贝塞尔曲线（可拖线身掰弯） + 主路径定向微流光 + 汇合去重胶囊 + 全局自动避让落位 + 浮层内联编辑。
+ * 自定义连线：克制贝塞尔曲线（可拖线身掰弯） + 流墨脉冲层 + 汇合去重胶囊 + 全局自动避让落位 + 浮层内联编辑。
  * - 手动弯折：按住线身拖动（超过 4px 阈值才进入掰弯）→ 曲线朝指针弯曲，两端仍锚在原节点；
  *   松开后由 store 写入 edgeBends 并持久化；双击线身可复位（由 Canvas 的 onEdgeDoubleClick 处理）。
  * - 关系标签的落点由 Canvas 全局求解后经 data.placement 下发（保证所有标签两两不重叠）；
@@ -44,6 +55,8 @@ export default function ArchEdge({
     onBendCancel,
     onResetBend,
     onPillSize,
+    focusRole = null,
+    isSearchHit = false,
   } = data;
   const allEdges = useEdges();
   const { screenToFlowPosition } = useReactFlow();
@@ -75,6 +88,13 @@ export default function ArchEdge({
   const inputRef = useRef(null);
   const pillRef = useRef(null);
   const hoveredEdgeId = useHoveredEdgeId();
+  const hoveredNodeId = useHoveredNodeId();
+  const reduceMotion = usePrefersReducedMotion();
+  const edgePulse = useEdgePulse(id);
+  const edgeLength = useMemo(() => approximateCubicLength(geom), [geom]);
+  const pulseDur = pulseDurationMs(edgeLength);
+  const isNodeHoverLinked = Boolean(hoveredNodeId && (source === hoveredNodeId || target === hoveredNodeId));
+  const pulseHoverRef = useRef(false);
 
   // 拖线身掰弯的指针状态（不触发渲染，避免拖动时反复 setState）
   const dragRef = useRef(null);
@@ -151,6 +171,13 @@ export default function ArchEdge({
   const isHoverLinked =
     hoveredEdgeId != null &&
     (hoveredEdgeId === id || siblings.some((edge) => edge.id === hoveredEdgeId));
+
+  // 悬停连线（非选中态）：单次轻扫一次；选中态改由间歇重复脉冲接管，不叠两套
+  useEffect(() => {
+    const activeHover = Boolean(isHoverLinked && !isSelected && !isEditing && !isPanMode && !isBending);
+    if (activeHover && !pulseHoverRef.current) triggerEdgePulse(id, edgeDir);
+    pulseHoverRef.current = activeHover;
+  }, [isHoverLinked, isSelected, isEditing, isPanMode, isBending, id, edgeDir]);
 
   const groupCount = pillMeta?.groupCount || 1;
   const shouldShowPill = Boolean(pillMeta ? pillMeta.showPill : (label || isSelected) && !isEditing);
@@ -328,6 +355,112 @@ export default function ArchEdge({
     }
   }
 
+  // ---------- 流墨脉冲层（纯装饰：aria-hidden，不拦截指针） ----------
+  const showSelectedPulse = Boolean(isSelected && !isEditing && !isPanMode && !isBending && !reduceMotion);
+  const activePulse = !showSelectedPulse && !reduceMotion && !isEditing && !isPanMode && !isBending ? edgePulse : null;
+  const noneHalves = useMemo(
+    () => (edgeDir === 'none' ? splitCubicFromCenter(geom) : null),
+    [edgeDir, geom],
+  );
+  // 用真实像素长度计算墨迹段与位移（pathLength 归一化对 CSS stroke-dasharray 不生效）
+  const travelLen = Math.max(60, edgeLength);
+  const pulseCoreLen = Math.max(18, travelLen * INK_PULSE_LEN);
+  const pulseHaloLen = Math.max(26, travelLen * INK_PULSE_HALO_LEN);
+  const haloPad = Math.max(0, (pulseHaloLen - pulseCoreLen) / 2);
+  const round2 = (v) => Math.round(v * 100) / 100;
+
+  function layerVars(lenForArray, gap, from, to, delayMs = 0) {
+    return {
+      '--ink-len': `${round2(lenForArray)}px`,
+      '--ink-gap': `${round2(gap)}px`,
+      '--ink-from': `${round2(from)}px`,
+      '--ink-to': `${round2(to)}px`,
+      '--ink-dur': `${pulseDur}ms`,
+      '--ink-delay': `${delayMs}ms`,
+    };
+  }
+
+  function renderPulsePair(pathD, pathClass, reverse, delayMs, span = travelLen) {
+    const coreFrom = reverse ? span : -pulseCoreLen;
+    const coreTo = reverse ? -pulseCoreLen : span;
+    const haloFrom = reverse ? span - haloPad : -pulseCoreLen - haloPad;
+    const haloTo = reverse ? -pulseCoreLen - haloPad : span - haloPad;
+    const gap = span + 120;
+    return (
+      <React.Fragment key={pathClass}>
+        <path
+          d={pathD}
+          className={`ink-pulse-layer ink-pulse-halo ${pathClass}`}
+          style={layerVars(pulseHaloLen, gap, haloFrom, haloTo, delayMs)}
+          aria-hidden="true"
+        />
+        <path
+          d={pathD}
+          className={`ink-pulse-layer ink-pulse-core ${pathClass}`}
+          style={layerVars(pulseCoreLen, gap, coreFrom, coreTo, delayMs)}
+          aria-hidden="true"
+        />
+      </React.Fragment>
+    );
+  }
+
+  function renderPulseLayers(mode, onceKey) {
+    if (edgeDir === 'none' && noneHalves) {
+      const halfSpan = Math.max(30, travelLen / 2);
+      return (
+        <g
+          key={onceKey}
+          className={`arch-ink-pulse direction-none${mode === 'selected' ? ' is-selected-cycle' : ' is-once'}`}
+          aria-hidden="true"
+          style={{ pointerEvents: 'none' }}
+        >
+          {renderPulsePair(noneHalves.left, 'half-left', false, 0, halfSpan)}
+          {renderPulsePair(noneHalves.right, 'half-right', false, 0, halfSpan)}
+        </g>
+      );
+    }
+    if (edgeDir === 'both') {
+      const delayB = mode === 'selected' ? 0 : pulseDur + 80;
+      return (
+        <g
+          key={onceKey}
+          className={`arch-ink-pulse direction-both${mode === 'selected' ? ' is-selected-cycle' : ' is-once'}`}
+          aria-hidden="true"
+          style={{ pointerEvents: 'none' }}
+        >
+          {renderPulsePair(trimmedPath, 'trail-a', false, 0)}
+          {renderPulsePair(trimmedPath, 'trail-b', true, delayB)}
+        </g>
+      );
+    }
+    return (
+      <g
+        key={onceKey}
+        className={`arch-ink-pulse direction-forward${mode === 'selected' ? ' is-selected-cycle' : ' is-once'}`}
+        aria-hidden="true"
+        style={{ pointerEvents: 'none' }}
+      >
+        {renderPulsePair(trimmedPath, 'trail-a', false, 0)}
+      </g>
+    );
+  }
+
+  const pillClass = [
+    'edge-label-pill',
+    'nodrag',
+    'nopan',
+    isSelected ? 'is-selected' : '',
+    isHoverLinked ? 'is-hovered' : '',
+    label ? '' : 'is-empty',
+    groupCount > 1 ? 'is-merged' : '',
+    displaced ? 'is-offset' : '',
+    focusRole === 'dim' ? 'is-focus-dim' : '',
+    focusRole && focusRole !== 'dim' ? `is-focus-related is-focus-${focusRole}` : '',
+    isSearchHit ? 'is-search-target' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <>
       <BaseEdge
@@ -336,12 +469,18 @@ export default function ArchEdge({
         interactionWidth={0}
         className={`arch-edge-path direction-${edgeDir} ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
       />
-      {edgeDir !== 'none' && (
+      {focusRole && focusRole !== 'dim' && (
         <path
           d={trimmedPath}
-          className={`arch-edge-flow direction-${edgeDir} ${cleanLabel ? 'is-primary' : ''} ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''}`.trim()}
+          className={`arch-edge-focus-mark role-${focusRole}${isSelected ? ' is-selected' : ''}`}
           aria-hidden="true"
         />
+      )}
+      {reduceMotion && isNodeHoverLinked && !isSelected && !isPanMode && (
+        <path d={trimmedPath} className="arch-edge-node-hover-mark" aria-hidden="true" />
+      )}
+      {isSearchHit && (
+        <path d={trimmedPath} className={`arch-edge-search-hit direction-${edgeDir}`} aria-hidden="true" />
       )}
       {arrowGeom.arrows.map((arrow) => (
         <path
@@ -357,6 +496,8 @@ export default function ArchEdge({
           <circle cx={anchorX} cy={anchorY} r="2.4" />
         </g>
       )}
+      {showSelectedPulse && renderPulseLayers('selected', 'sel')}
+      {activePulse && renderPulseLayers('once', `p-${activePulse.token}`)}
       {/* 线身抓取带：按住拖动可掰弯走线；未拖动时点击照常冒泡进编辑 */}
       <path
         d={trimmedPath}
@@ -411,7 +552,7 @@ export default function ArchEdge({
               type="button"
               data-edge-id={id}
               data-pill-key={pillKey}
-              className={`edge-label-pill nodrag nopan ${isSelected ? 'is-selected' : ''} ${isHoverLinked ? 'is-hovered' : ''} ${label ? '' : 'is-empty'} ${groupCount > 1 ? 'is-merged' : ''} ${displaced ? 'is-offset' : ''}`.trim()}
+              className={pillClass}
               style={{ transform: `translate(-50%, -50%) translate(${placementX}px, ${placementY}px)` }}
               title={
                 label

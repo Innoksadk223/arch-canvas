@@ -3,6 +3,7 @@ import {
   CloseIcon,
   CompareCardIcon,
   CopyIcon,
+  FocusIcon,
   GeneralCardIcon,
   IdeaCardIcon,
   ListCardIcon,
@@ -16,6 +17,7 @@ import {
 import { estimateTokens } from '../utils/tokens.js';
 import { normalizeDetailText, normalizeEdgeDirection } from '../utils/archDsl.js';
 import { formatUpdatedAt, isImeComposing } from '../utils/dom.js';
+import { clearLocalFocus, requestLocalFocus, useLocalFocus } from '../utils/navView.js';
 import AutoGrowTextarea from './AutoGrowTextarea.jsx';
 import {
   CARD_COLOR_OPTIONS,
@@ -303,6 +305,8 @@ export default function InspectorDrawer({ store }) {
     saveLocation,
     copySavePath,
   } = store;
+  const localFocus = useLocalFocus();
+  const isFocusCenter = Boolean(selectedNode && localFocus?.centerId === selectedNode.id);
 
   const [tagInput, setTagInput] = useState('');
   const [compareDrafts, setCompareDrafts] = useState({ left: '', right: '' });
@@ -572,6 +576,24 @@ export default function InspectorDrawer({ store }) {
                   上游 {doc.edges.filter((e) => e.target === selectedNode.id).length} · 下游{' '}
                   {doc.edges.filter((e) => e.source === selectedNode.id).length}
                 </span>
+                <button
+                  type="button"
+                  className={`insp-focus-btn ${isFocusCenter ? 'is-active' : ''}`.trim()}
+                  aria-pressed={isFocusCenter}
+                  aria-label={isFocusCenter ? '退出局部聚焦' : '聚焦卡片上下游'}
+                  title={
+                    isFocusCenter
+                      ? '退出局部聚焦，恢复全图（Esc）'
+                      : '只聚焦这张卡片的上游/下游/无向关联，其余卡片与连线退后'
+                  }
+                  onClick={() => {
+                    if (isFocusCenter) clearLocalFocus();
+                    else requestLocalFocus(doc, selectedNode.id);
+                  }}
+                >
+                  <FocusIcon size={12} />
+                  <span>{isFocusCenter ? '退出聚焦' : '聚焦上下游'}</span>
+                </button>
               </div>
 
               <div className="insp-field insp-form-field">

@@ -2726,6 +2726,17 @@ export function useBoardStore() {
     canvasApiRef.current = api;
   }
 
+  /** 导航定位：把节点或连线中点移到画布安全区中心（不遮在顶栏/底栏/抽屉/搜索面板下） */
+  function locateOnCanvas(type, id) {
+    const api = canvasApiRef.current;
+    if (!api || typeof api.locateEntity !== 'function') return false;
+    try {
+      return Boolean(api.locateEntity(type, id));
+    } catch {
+      return false;
+    }
+  }
+
   function autoLayout(direction) {
     const dir = direction === 'TB' ? 'TB' : 'LR';
     const lr = liveRef.current;
@@ -3066,6 +3077,7 @@ export function useBoardStore() {
     recordViewport,
     requestFit,
     registerCanvasApi,
+    locateOnCanvas,
     notifyNodeMeasured,
     zoomIn,
     zoomOut,

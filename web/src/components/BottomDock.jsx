@@ -3,6 +3,13 @@ import { useReactFlow, useViewport } from '@xyflow/react';
 import { FIT_PADDING } from '../utils/viewport.js';
 import useSlidingPill from '../hooks/useSlidingPill.js';
 import {
+  clearLocalFocus,
+  requestLocalFocus,
+  toggleMinimapOpen,
+  useLocalFocus,
+  useMinimapOpen,
+} from '../utils/navView.js';
+import {
   TidyIcon,
   LayoutLRIcon,
   LayoutTBIcon,
@@ -14,6 +21,8 @@ import {
   PointerIcon,
   MarqueeIcon,
   HandIcon,
+  FocusIcon,
+  MiniMapIcon,
 } from './Icons.jsx';
 
 /** 底部悬浮工具条：选取/移动模式分段器、一键整理、自动排版（左→右 / 上→下）、撤销重做、增卡、缩放与适应画面 */
@@ -34,9 +43,15 @@ export default function BottomDock({ store }) {
     spacePanning,
     effectiveMode,
     setCanvasMode,
+    selection,
   } = store;
   const rf = useReactFlow();
   const { zoom } = useViewport();
+  const localFocus = useLocalFocus();
+  const minimapOpen = useMinimapOpen();
+  const singleNodeId =
+    selection?.type === 'node' && doc.nodes.some((n) => n.id === selection.id) ? selection.id : null;
+  const isFocusCenter = Boolean(localFocus && singleNodeId && localFocus.centerId === singleNodeId);
   const barRef = useRef(null);
   const modeRef = useRef(null);
   // 按住空格期间 effectiveMode 实时变为 pan，胶囊跟着滑到「移动」，松开后滑回；三态：选取 / 框选 / 移动
@@ -226,6 +241,33 @@ export default function BottomDock({ store }) {
 
       <span className="dock-divider" role="separator" aria-orientation="vertical" />
 
+      <div className="dock-group" role="group" aria-label="局部聚焦">
+        <button
+          type="button"
+          className={`dock-btn dock-btn-text dock-btn-focus${isFocusCenter ? ' is-active' : ''}`.trim()}
+          disabled={!singleNodeId}
+          aria-pressed={isFocusCenter}
+          aria-label={isFocusCenter ? '退出局部聚焦' : '聚焦所选卡片的上下游'}
+          title={
+            isFocusCenter
+              ? '退出局部聚焦，恢复全图（Esc）'
+              : singleNodeId
+                ? '只聚焦这张卡片的上游/下游/无向关联，其余退后（点击其他卡片可继续切换中心）'
+                : '先单选一张卡片，再聚焦它的上下游'
+          }
+          onClick={() => {
+            if (!singleNodeId) return;
+            if (isFocusCenter) clearLocalFocus();
+            else requestLocalFocus(doc, singleNodeId);
+          }}
+        >
+          <FocusIcon size={15} />
+          <span>{isFocusCenter ? '退出聚焦' : '聚焦'}</span>
+        </button>
+      </div>
+
+      <span className="dock-divider" role="separator" aria-orientation="vertical" />
+
       <div className="dock-group" role="group" aria-label="缩放与视角">
         <button
           type="button"
@@ -259,6 +301,19 @@ export default function BottomDock({ store }) {
           onClick={handleFit}
         >
           <FitIcon size={16} />
+        </button>
+        <button
+          type="button"
+          className={`dock-btn dock-btn-minimap${minimapOpen ? ' is-active' : ''}`.trim()}
+          disabled={disabled}
+          aria-expanded={minimapOpen}
+          aria-pressed={minimapOpen}
+          aria-controls="canvas-minimap"
+          title={minimapOpen ? '收起缩略导航' : '展开缩略导航：查看画布全貌，可点击定位或拖拽平移'}
+          aria-label={minimapOpen ? '收起缩略导航' : '展开缩略导航'}
+          onClick={() => toggleMinimapOpen()}
+        >
+          <MiniMapIcon size={16} />
         </button>
       </div>
     </div>
