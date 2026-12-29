@@ -74,6 +74,14 @@ import {
   setCompareTitles as setCompareTitlesPure,
 } from '../utils/cardTypes.js';
 import { useSse } from './useSse.js';
+import {
+  sameSelection,
+  sameValueList,
+  samePositionMap,
+  sameEdgeBends,
+  sanitizeSelectionForDoc,
+  applyPositionChanges as applyPositionChangesPure,
+} from '../utils/stateDiff.js';
 
 const STORAGE_KEYS = {
   board: 'arch-canvas:last-board',
@@ -336,31 +344,58 @@ export function useBoardStore() {
 
   // ---------- 统一状态同步（同步更新 ref + React 状态） ----------
   function syncState(patch) {
-    liveRef.current = { ...liveRef.current, ...patch };
-    if ('doc' in patch) setDoc(patch.doc);
-    if ('positions' in patch) setPositions(patch.positions);
-    if ('edgeBends' in patch) setEdgeBends(patch.edgeBends);
-    if ('selection' in patch) setSelection(patch.selection);
-    if ('multiSelection' in patch) setMultiSelectionState(Array.isArray(patch.multiSelection) ? patch.multiSelection : []);
-    if ('boards' in patch) setBoards(patch.boards);
-    if ('currentId' in patch) setCurrentId(patch.currentId);
-    if ('editingEdgeId' in patch) setEditingEdgeId(patch.editingEdgeId);
-    if ('canvasMode' in patch) setCanvasModeState(patch.canvasMode);
-    if ('spacePanning' in patch) setSpacePanningState(patch.spacePanning);
-    if ('sourceDraft' in patch) setSourceDraftRaw(patch.sourceDraft);
-    if ('drawerOpen' in patch) setDrawerOpen(patch.drawerOpen);
-    if ('drawerTab' in patch) setDrawerTab(patch.drawerTab);
+    const prev = liveRef.current;
+    liveRef.current = { ...prev, ...patch };
+    if ('doc' in patch && patch.doc !== prev.doc) setDoc(patch.doc);
+    if ('positions' in patch && patch.positions !== prev.positions) setPositions(patch.positions);
+    if ('edgeBends' in patch && patch.edgeBends !== prev.edgeBends) setEdgeBends(patch.edgeBends);
+    if ('selection' in patch && !sameSelection(prev.selection, patch.selection)) setSelection(patch.selection);
+    if ('multiSelection' in patch) {
+      const next = Array.isArray(patch.multiSelection) ? patch.multiSelection : [];
+      if (!sameValueList(prev.multiSelection, next)) setMultiSelectionState(next);
+    }
+    if ('boards' in patch && patch.boards !== prev.boards) setBoards(patch.boards);
+    if ('currentId' in patch && patch.currentId !== prev.currentId) setCurrentId(patch.currentId);
+    if ('editingEdgeId' in patch && patch.editingEdgeId !== prev.editingEdgeId) setEditingEdgeId(patch.editingEdgeId);
+    if ('canvasMode' in patch && patch.canvasMode !== prev.canvasMode) setCanvasModeState(patch.canvasMode);
+    if ('spacePanning' in patch && patch.spacePanning !== prev.spacePanning) setSpacePanningState(patch.spacePanning);
+    if ('sourceDraft' in patch && patch.sourceDraft !== prev.sourceDraft) setSourceDraftRaw(patch.sourceDraft);
+    if ('drawerOpen' in patch && patch.drawerOpen !== prev.drawerOpen) setDrawerOpen(patch.drawerOpen);
+    if ('drawerTab' in patch && patch.drawerTab !== prev.drawerTab) setDrawerTab(patch.drawerTab);
     if ('saving' in patch) {
       savingRef.current = patch.saving;
-      setSaving(patch.saving);
+      if (patch.saving !== prev.saving) setSaving(patch.saving);
     }
+  }
+
+  /** 按 id 更新方案列表摘要项（仅目标项生成新对象） */
+  function patchBoardSummary(boards, id, patch) {
+    return boards.map((b) => (b.id === id ? { ...b, ...patch } : b));
+  }
+
+  /** 替换文档后清理已失效的选区引用 */
+  function sanitizeSelectionAfterDoc(nextDoc, selection) {
+    return sanitizeSelectionForDoc(selection, nextDoc);
+  }
+
+  /** 记录服务端已确认快照（保存成功/回滚对齐共用） */
+  function setConfirmed(snap) {
+    confirmedRef.current = {
+      boardId: snap.boardId,
+      title: snap.title,
+      desc: snap.desc,
+      nodes: cloneNodes(snap.nodes),
+      edges: cloneEdges(snap.edges),
+      positions: clonePositions(snap.positions),
+      edgeBends: cloneEdgeBends(snap.edgeBends),
+    };
   }
 
   // ---------- 上次打开的方案：localStorage + 服务端 UI 状态双保险 ----------
   function applyUiStateSnapshot(next) {
     const normalized = normalizeUiState(next);
     serverUiStateRef.current = normalized;
-    if (aliveRef.current) setRecentBoardIds(normalized.recentBoardIds);
+    if (aliveRef.current) setRecentBoardIds((prev) => (sameValueList(prev, normalized.recentBoardIds) ? prev : normalized.recentBoardIds));
     return normalized;
   }
 
@@ -379,7 +414,7 @@ export function useBoardStore() {
         RECENT_BOARD_LIMIT,
       );
       serverUiStateRef.current = { lastBoardId: normalized, recentBoardIds: recent };
-      if (aliveRef.current) setRecentBoardIds(recent);
+      if (aliveRef.current) setRecentBoardIds((prev) => (sameValueList(prev, recent) ? prev : recent));
     }
     const task = async () => {
       try {
@@ -421,9 +456,10 @@ export function useBoardStore() {
     const h = historyRef.current;
     const now = Date.now();
     if (coalesceKey && h.lastCoalesce === coalesceKey && now - h.coalesceAt < 900 && h.past.length > 0) {
+      const hadFuture = h.future.length > 0;
       h.coalesceAt = now;
       h.future = [];
-      bumpHistory();
+      if (hadFuture) bumpHistory();
       return;
     }
     h.past.push(snapshot);
@@ -445,9 +481,7 @@ export function useBoardStore() {
     };
     const nextPositions = prunePositions(clonePositions(snap.positions), nextDoc.nodes);
     const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(snap.edgeBends), nextDoc.edges);
-    let nextSel = lr.selection;
-    if (nextSel?.type === 'node' && !nextDoc.nodes.some((n) => n.id === nextSel.id)) nextSel = null;
-    if (nextSel?.type === 'edge' && !nextDoc.edges.some((e) => e.id === nextSel.id)) nextSel = null;
+    const nextSel = sanitizeSelectionAfterDoc(nextDoc, lr.selection);
     const nextMulti = lr.multiSelection.filter((id) => nextDoc.nodes.some((n) => n.id === id));
     syncState({
       doc: nextDoc,
@@ -512,41 +546,26 @@ export function useBoardStore() {
     const boardId = sent.boardId;
     const lr = liveRef.current;
     if (Array.isArray(lr.boards) && lr.boards.length) {
-      const nextBoards = lr.boards.map((b) =>
-        b.id === boardId
-          ? {
-              ...b,
-              title: board.title,
-              desc: board.desc,
-              nodeCount: Array.isArray(board.nodes) ? board.nodes.length : b.nodeCount,
-              edgeCount: Array.isArray(board.edges) ? board.edges.length : b.edgeCount,
-              revision: board.revision,
-              updatedAt: board.updatedAt,
-            }
-          : b,
-      );
+      const nextBoards = patchBoardSummary(lr.boards, boardId, {
+        title: board.title,
+        desc: board.desc,
+        ...(Array.isArray(board.nodes) ? { nodeCount: board.nodes.length } : {}),
+        ...(Array.isArray(board.edges) ? { edgeCount: board.edges.length } : {}),
+        revision: board.revision,
+        updatedAt: board.updatedAt,
+      });
       syncState({ boards: nextBoards });
     }
-    if (kind === 'semantic') {
-      confirmedRef.current = {
+    if (kind === 'semantic' || kind === 'positions') {
+      setConfirmed({
         boardId,
         title: board.title,
         desc: board.desc,
-        nodes: cloneNodes(board.nodes),
-        edges: cloneEdges(board.edges),
-        positions: clonePositions(board.layout?.positions || sent.positions),
+        nodes: board.nodes,
+        edges: board.edges,
+        positions: board.layout?.positions || sent.positions,
         edgeBends: pruneEdgeBends(board.layout?.edgeBends || sent.edgeBends || {}, board.edges),
-      };
-    } else if (kind === 'positions') {
-      confirmedRef.current = {
-        boardId,
-        title: board.title,
-        desc: board.desc,
-        nodes: cloneNodes(board.nodes),
-        edges: cloneEdges(board.edges),
-        positions: clonePositions(board.layout?.positions || sent.positions),
-        edgeBends: pruneEdgeBends(board.layout?.edgeBends || sent.edgeBends || {}, board.edges),
-      };
+      });
     } else if (kind === 'viewport') {
       lastSavedViewportRef.current = sent.viewport;
     }
@@ -594,12 +613,8 @@ export function useBoardStore() {
         };
         const nextPositions = prunePositions(clonePositions(conf.positions), nextDoc.nodes);
         const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(conf.edgeBends), nextDoc.edges);
-        let nextSel = lr.selection;
-        if (nextSel?.type === 'node' && !nextDoc.nodes.some((n) => n.id === nextSel.id)) nextSel = null;
-        if (nextSel?.type === 'edge' && !nextDoc.edges.some((e) => e.id === nextSel.id)) nextSel = null;
-        const nextBoards = lr.boards.map((b) =>
-          b.id === sent.boardId ? { ...b, title: conf.title, desc: conf.desc } : b,
-        );
+        const nextSel = sanitizeSelectionAfterDoc(nextDoc, lr.selection);
+        const nextBoards = patchBoardSummary(lr.boards, sent.boardId, { title: conf.title, desc: conf.desc });
         syncState({
           doc: nextDoc,
           positions: nextPositions,
@@ -952,22 +967,15 @@ export function useBoardStore() {
       updatedAt: board.updatedAt,
       archMd: board.archMd,
     };
-    let nextSel = lr.selection;
-    if (nextSel?.type === 'node' && !nextDoc.nodes.some((n) => n.id === nextSel.id)) nextSel = null;
-    if (nextSel?.type === 'edge' && !nextDoc.edges.some((e) => e.id === nextSel.id)) nextSel = null;
-    const nextBoards = lr.boards.map((b) =>
-      b.id === board.id
-        ? {
-            ...b,
-            title: board.title,
-            desc: board.desc,
-            nodeCount: board.nodes.length,
-            edgeCount: board.edges.length,
-            revision: board.revision,
-            updatedAt: board.updatedAt,
-          }
-        : b,
-    );
+    const nextSel = sanitizeSelectionAfterDoc(nextDoc, lr.selection);
+    const nextBoards = patchBoardSummary(lr.boards, board.id, {
+      title: board.title,
+      desc: board.desc,
+      nodeCount: board.nodes.length,
+      edgeCount: board.edges.length,
+      revision: board.revision,
+      updatedAt: board.updatedAt,
+    });
     const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
     syncState({
       doc: nextDoc,
@@ -979,15 +987,15 @@ export function useBoardStore() {
       boards: nextBoards,
       saving: 'saved',
     });
-    confirmedRef.current = {
+    setConfirmed({
       boardId: board.id,
       title: board.title,
       desc: board.desc,
-      nodes: cloneNodes(board.nodes),
-      edges: cloneEdges(board.edges),
-      positions: clonePositions(nextPositions),
-      edgeBends: cloneEdgeBends(nextEdgeBends),
-    };
+      nodes: board.nodes,
+      edges: board.edges,
+      positions: nextPositions,
+      edgeBends: nextEdgeBends,
+    });
     if (aliveRef.current) setLastSyncedAt(Date.now());
     resetHistory();
     if (changedIds.length) flashHighlight(changedIds);
@@ -1288,15 +1296,15 @@ export function useBoardStore() {
         archMd: board.archMd || '',
       };
       const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
-      confirmedRef.current = {
+      setConfirmed({
         boardId: board.id,
         title: nextDoc.title,
         desc: nextDoc.desc,
-        nodes: cloneNodes(nextDoc.nodes),
-        edges: cloneEdges(nextDoc.edges),
-        positions: clonePositions(nextPositions),
-        edgeBends: cloneEdgeBends(nextEdgeBends),
-      };
+        nodes: nextDoc.nodes,
+        edges: nextDoc.edges,
+        positions: nextPositions,
+        edgeBends: nextEdgeBends,
+      });
       setPendingExternal(null);
       syncState({
         doc: nextDoc,
@@ -1666,11 +1674,12 @@ export function useBoardStore() {
     syncState({ drawerTab: tab === 'source' ? 'source' : 'inspect' });
   }
 
-  function selectNode(id, opts = {}) {
+  function selectEntity(type, id, opts = {}) {
     const lr = liveRef.current;
-    if (!id || !lr.doc.nodes.some((n) => n.id === id)) return;
-    const patch = { selection: { type: 'node', id }, multiSelection: [] };
-    if (lr.editingEdgeId) patch.editingEdgeId = null;
+    const list = type === 'node' ? lr.doc.nodes : lr.doc.edges;
+    if (!id || !list.some((item) => item.id === id)) return;
+    const patch = { selection: { type, id }, multiSelection: [] };
+    if (type === 'node' && lr.editingEdgeId) patch.editingEdgeId = null;
     if (opts.open) {
       patch.drawerOpen = true;
       patch.drawerTab = 'inspect';
@@ -1678,15 +1687,12 @@ export function useBoardStore() {
     syncState(patch);
   }
 
+  function selectNode(id, opts = {}) {
+    selectEntity('node', id, opts);
+  }
+
   function selectEdge(id, opts = {}) {
-    const lr = liveRef.current;
-    if (!id || !lr.doc.edges.some((e) => e.id === id)) return;
-    const patch = { selection: { type: 'edge', id }, multiSelection: [] };
-    if (opts.open) {
-      patch.drawerOpen = true;
-      patch.drawerTab = 'inspect';
-    }
-    syncState(patch);
+    selectEntity('edge', id, opts);
   }
 
   function clearSelection() {
@@ -1733,19 +1739,7 @@ export function useBoardStore() {
 
   /** 框选松手定格：0 清空、1 张单选（不弹抽屉）、≥2 张进入多选态 */
   function completeMarqueeSelection(ids) {
-    const lr = liveRef.current;
-    if (!lr.doc.id) return false;
-    const valid = sanitizeNodeIdList(ids);
-    if (valid.length >= 2) {
-      syncState({ selection: null, multiSelection: valid, drawerOpen: false, editingEdgeId: null });
-      return true;
-    }
-    if (valid.length === 1) {
-      syncState({ selection: { type: 'node', id: valid[0] }, multiSelection: [], editingEdgeId: null });
-      return true;
-    }
-    syncState({ selection: null, multiSelection: [], drawerOpen: false, editingEdgeId: null });
-    return false;
+    return setMultiSelection(ids, { closeDrawer: true });
   }
 
   /** Shift / Cmd(Ctrl) 点选：逐张加选或反选 */
@@ -1758,16 +1752,7 @@ export function useBoardStore() {
         ? [lr.selection.id]
         : [];
     const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
-    if (next.length >= 2) {
-      syncState({ selection: null, multiSelection: next, drawerOpen: false, editingEdgeId: null });
-      return true;
-    }
-    if (next.length === 1) {
-      syncState({ selection: { type: 'node', id: next[0] }, multiSelection: [], editingEdgeId: null });
-      return true;
-    }
-    syncState({ selection: null, multiSelection: [], editingEdgeId: null });
-    return false;
+    return setMultiSelection(next);
   }
 
   /** Cmd/Ctrl+A：选中当前画布全部卡片 */
@@ -1775,16 +1760,9 @@ export function useBoardStore() {
     const lr = liveRef.current;
     if (!lr.doc.id || !lr.doc.nodes.length) return false;
     if (lr.doc.nodes.length === 1) {
-      syncState({ selection: { type: 'node', id: lr.doc.nodes[0].id }, multiSelection: [], editingEdgeId: null });
-      return true;
+      return setMultiSelection([lr.doc.nodes[0].id]);
     }
-    syncState({
-      selection: null,
-      multiSelection: lr.doc.nodes.map((n) => n.id),
-      drawerOpen: false,
-      editingEdgeId: null,
-    });
-    return true;
+    return setMultiSelection(lr.doc.nodes.map((n) => n.id));
   }
 
   function handlePaneClick() {
@@ -1864,6 +1842,10 @@ export function useBoardStore() {
     } else {
       return false;
     }
+    const node = liveRef.current.doc.nodes.find((n) => n.id === nodeId);
+    if (!node) return false;
+    const curValue = node[field];
+    if (Array.isArray(nextValue) ? sameValueList(curValue, nextValue) : curValue === nextValue) return false;
     const coalesceKey = opts.coalesce === false ? null : `node:${nodeId}:${field}`;
     return mutateDoc(
       (docCur) => ({
@@ -1903,6 +1885,8 @@ export function useBoardStore() {
 
   function removeNodeTag(nodeId, rawTag) {
     const tag = String(rawTag ?? '').trim();
+    const node = liveRef.current.doc.nodes.find((n) => n.id === nodeId);
+    if (!node || !Array.isArray(node.tags) || !node.tags.includes(tag)) return false;
     return mutateDoc((docCur) => ({
       ...docCur,
       nodes: docCur.nodes.map((n) => (n.id === nodeId ? { ...n, tags: n.tags.filter((t) => t !== tag) } : n)),
@@ -2112,9 +2096,7 @@ export function useBoardStore() {
       { coalesceKey: opts.coalesce === false ? null : 'board:title' },
     );
     if (ok) {
-      const nextBoards = liveRef.current.boards.map((b) =>
-        b.id === lr.doc.id ? { ...b, title: clean || '未命名方案' } : b,
-      );
+      const nextBoards = patchBoardSummary(liveRef.current.boards, lr.doc.id, { title: clean || '未命名方案' });
       syncState({ boards: nextBoards });
     }
     return ok;
@@ -2142,8 +2124,7 @@ export function useBoardStore() {
       { coalesceKey: null },
     );
     if (ok) {
-      const nextBoards = liveRef.current.boards.map((b) => (b.id === lr.doc.id ? { ...b, title: clean } : b));
-      syncState({ boards: nextBoards });
+      syncState({ boards: patchBoardSummary(liveRef.current.boards, lr.doc.id, { title: clean }) });
       pushToast('success', `已重命名为「${clean}」`, 2400);
     }
     return ok;
@@ -2716,15 +2697,7 @@ export function useBoardStore() {
   function applyPositionChanges(changes) {
     const lr = liveRef.current;
     if (!lr.doc.id) return;
-    let nextPositions = null;
-    for (const ch of changes || []) {
-      if (!ch || ch.type !== 'position' || !isFinitePos(ch.position)) continue;
-      if (!nextPositions) nextPositions = { ...lr.positions };
-      nextPositions[ch.id] = {
-        x: Math.round(ch.position.x * 100) / 100,
-        y: Math.round(ch.position.y * 100) / 100,
-      };
-    }
+    const nextPositions = applyPositionChangesPure(lr.positions, changes);
     if (nextPositions) syncState({ positions: nextPositions });
   }
 
@@ -2743,7 +2716,7 @@ export function useBoardStore() {
     }
     const lr = liveRef.current;
     const nowPositions = prunePositions(lr.positions, lr.doc.nodes);
-    if (JSON.stringify(base.positions) === JSON.stringify(nowPositions)) {
+    if (samePositionMap(base.positions, nowPositions)) {
       setTimeout(() => maybeApplyPendingExternal(), 0);
       return;
     }
@@ -2802,7 +2775,7 @@ export function useBoardStore() {
     }
     const lr = liveRef.current;
     const now = pruneEdgeBends(lr.edgeBends, lr.doc.edges);
-    if (JSON.stringify(base.edgeBends || {}) === JSON.stringify(now)) {
+    if (sameEdgeBends(base.edgeBends, now)) {
       setTimeout(() => maybeApplyPendingExternal(), 0);
       return false;
     }
@@ -2819,7 +2792,7 @@ export function useBoardStore() {
     if (!base) return false;
     const lr = liveRef.current;
     const next = pruneEdgeBends(base.edgeBends || {}, lr.doc.edges);
-    if (JSON.stringify(next) !== JSON.stringify(pruneEdgeBends(lr.edgeBends, lr.doc.edges))) {
+    if (!sameEdgeBends(next, pruneEdgeBends(lr.edgeBends, lr.doc.edges))) {
       syncState({ edgeBends: next });
     }
     setTimeout(() => maybeApplyPendingExternal(), 0);
@@ -2952,22 +2925,15 @@ export function useBoardStore() {
         updatedAt: board.updatedAt,
         archMd: board.archMd,
       };
-      let nextSel = prev.selection;
-      if (nextSel?.type === 'node' && !nextDoc.nodes.some((n) => n.id === nextSel.id)) nextSel = null;
-      if (nextSel?.type === 'edge' && !nextDoc.edges.some((e) => e.id === nextSel.id)) nextSel = null;
-      const nextBoards = prev.boards.map((b) =>
-        b.id === id
-          ? {
-              ...b,
-              title: board.title,
-              desc: board.desc,
-              nodeCount: board.nodes.length,
-              edgeCount: board.edges.length,
-              revision: board.revision,
-              updatedAt: board.updatedAt,
-            }
-          : b,
-      );
+      const nextSel = sanitizeSelectionAfterDoc(nextDoc, prev.selection);
+      const nextBoards = patchBoardSummary(prev.boards, id, {
+        title: board.title,
+        desc: board.desc,
+        nodeCount: board.nodes.length,
+        edgeCount: board.edges.length,
+        revision: board.revision,
+        updatedAt: board.updatedAt,
+      });
       // 保存请求返回时若用户已在源码框继续输入，保留新草稿，绝不覆盖丢失
       const latestDraft = prev.sourceDraft;
       const nextLiveMd = serializeDoc(nextDoc);
@@ -2983,15 +2949,15 @@ export function useBoardStore() {
         boards: nextBoards,
         saving: 'saved',
       });
-      confirmedRef.current = {
+      setConfirmed({
         boardId: id,
         title: board.title,
         desc: board.desc,
-        nodes: cloneNodes(board.nodes),
-        edges: cloneEdges(board.edges),
-        positions: clonePositions(nextPositions),
-        edgeBends: cloneEdgeBends(nextEdgeBends),
-      };
+        nodes: board.nodes,
+        edges: board.edges,
+        positions: nextPositions,
+        edgeBends: nextEdgeBends,
+      });
       setLastSyncedAt(Date.now());
       if (filled) scheduleSave({ positions: true, delay: 500 });
       if (keepNewDraft) {

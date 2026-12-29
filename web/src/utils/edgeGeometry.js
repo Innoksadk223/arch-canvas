@@ -59,11 +59,8 @@ export function defaultBezierControls({
   return { c1x, c1y, c2x, c2y };
 }
 
-/**
- * 完整连线几何。
- * @returns {{ path: string, centerX: number, centerY: number, c1x:number, c1y:number, c2x:number, c2y:number, bend: {dx:number,dy:number}|null }}
- */
-export function computeEdgeGeometry({
+/** 三次贝塞尔控制点与 t=0.5 中心（含弯折偏移） */
+function computeEdgeParts({
   sourceX,
   sourceY,
   targetX,
@@ -84,6 +81,39 @@ export function computeEdgeGeometry({
   // 与 getBezierEdgeCenter 同公式：三次贝塞尔 t=0.5 点
   const centerX = sourceX * 0.125 + c1x * 0.375 + c2x * 0.375 + targetX * 0.125;
   const centerY = sourceY * 0.125 + c1y * 0.375 + c2y * 0.375 + targetY * 0.125;
+  return { b, c1x, c1y, c2x, c2y, centerX, centerY };
+}
+
+/** 只要曲线中心点（标签锚点用，免去路径字符串拼接） */
+export function computeEdgeCenter(params) {
+  const parts = computeEdgeParts(params);
+  return { centerX: parts.centerX, centerY: parts.centerY };
+}
+
+/**
+ * 完整连线几何。
+ * @returns {{ path: string, centerX: number, centerY: number, c1x:number, c1y:number, c2x:number, c2y:number, bend: {dx:number,dy:number}|null }}
+ */
+export function computeEdgeGeometry({
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  bend = null,
+  curvature = EDGE_CURVATURE,
+}) {
+  const { b, c1x, c1y, c2x, c2y, centerX, centerY } = computeEdgeParts({
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    bend,
+    curvature,
+  });
   return {
     path: `M${sourceX},${sourceY} C${c1x},${c1y} ${c2x},${c2y} ${targetX},${targetY}`,
     sourceX,
@@ -184,16 +214,23 @@ export function cubicDerivativeAt({ sourceX, sourceY, targetX, targetY, c1x, c1y
   };
 }
 
-/** 采样累积弧长，求曲线上距起点（或终点）指定距离的参数 t */
-function parameterAtDistance(geometry, distance, fromEnd = false) {
+/** 采样累积弧长表（复用同一组采样点求两端参数） */
+function buildArcLengthTable(geometry) {
   const samples = 64;
-  const pts = [];
-  for (let i = 0; i <= samples; i += 1) pts.push(cubicPointAt(geometry, i / samples));
   const cumulative = [0];
+  let prevX = geometry.sourceX;
+  let prevY = geometry.sourceY;
   for (let i = 1; i <= samples; i += 1) {
-    cumulative.push(cumulative[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+    const pt = cubicPointAt(geometry, i / samples);
+    cumulative.push(cumulative[i - 1] + Math.hypot(pt.x - prevX, pt.y - prevY));
+    prevX = pt.x;
+    prevY = pt.y;
   }
-  const total = cumulative[samples];
+  return { samples, cumulative, total: cumulative[samples] };
+}
+
+function parameterFromTable(table, distance, fromEnd = false) {
+  const { samples, cumulative, total } = table;
   if (!Number.isFinite(total) || total < 1e-3) return fromEnd ? 1 : 0;
   if (distance <= 0) return fromEnd ? 1 : 0;
   if (distance >= total) return fromEnd ? 0 : 1;
@@ -281,10 +318,10 @@ export function computeEdgeArrowGeometry(geometry, direction = 'forward') {
     return { direction: dir, trimmedPath: geometry.path, arrows: [] };
   }
   const chord = unitVector(geometry.targetX - geometry.sourceX, geometry.targetY - geometry.sourceY);
-  const t0Vec = cubicDerivativeAt(geometry, 0);
   const t1Vec = cubicDerivativeAt(geometry, 1);
-  const u0 = unitVector(t0Vec.x, t0Vec.y) || chord || { x: 1, y: 0 };
   const u1 = unitVector(t1Vec.x, t1Vec.y) || chord || { x: 1, y: 0 };
+  const t0Vec = dir === 'both' ? cubicDerivativeAt(geometry, 0) : null;
+  const u0 = dir === 'both' ? unitVector(t0Vec.x, t0Vec.y) || chord || { x: 1, y: 0 } : null;
   const angleRad = (EDGE_ARROW_ANGLE_DEG * Math.PI) / 180;
   const tipTrim = EDGE_ARROW_TIP_GAP;
   const lineTrim = tipTrim + EDGE_ARROW_RETRACT;
@@ -311,8 +348,9 @@ export function computeEdgeArrowGeometry(geometry, direction = 'forward') {
   let trimmedPath = geometry.path;
   if (totalApprox > lineTrim * 4 + 6) {
     try {
-      const tStart = parameterAtDistance(geometry, dir === 'both' ? lineTrim : 0, false);
-      const tEnd = parameterAtDistance(geometry, lineTrim, true);
+      const table = buildArcLengthTable(geometry);
+      const tStart = dir === 'both' ? parameterFromTable(table, lineTrim, false) : 0;
+      const tEnd = parameterFromTable(table, lineTrim, true);
       if (tEnd > tStart + 1e-4) {
         const sub = subCubicControls(geometry, tStart, tEnd);
         trimmedPath = `M${round2(sub.sourceX)},${round2(sub.sourceY)} C${round2(sub.c1x)},${round2(sub.c1y)} ${round2(sub.c2x)},${round2(sub.c2y)} ${round2(sub.targetX)},${round2(sub.targetY)}`;

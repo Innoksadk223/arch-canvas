@@ -6,7 +6,7 @@
  *   排序键 = 离自己连线中点的距离（压到节点额外罚分），因此标签总是贴近自己的线；
  * - 坐标全在流坐标系（flow units），与画布缩放无关：缩放是统一缩放，流坐标不重叠即屏幕不重叠。
  */
-import { computeEdgeGeometry } from './edgeGeometry.js';
+import { computeEdgeCenter } from './edgeGeometry.js';
 import { estimateNodeSize } from './cardTypes.js';
 
 export const PILL_HEIGHT = 26;
@@ -40,32 +40,73 @@ export function buildPillMeta({ edges, positions, selection, editingEdgeId }) {
   const pos = positions || {};
   const isSel = (e) => Boolean(selection && selection.type === 'edge' && selection.id === e.id);
   const isEdit = (e) => editingEdgeId === e.id;
-  const meta = new Map();
-  for (const edge of list) {
+  // 一次遍历建组：同一目标 + 同一清理后标签的边归为一组，组内只做一次代表边评选。
+  const rows = list.map((edge, idx) => {
     const cleanLabel = String(edge.label || '').trim();
-    const selected = isSel(edge);
-    const editing = isEdit(edge);
-    const siblings = cleanLabel
-      ? list.filter((e) => e.target === edge.target && String(e.label || '').trim() === cleanLabel)
-      : [];
-    let groupCount = 1;
-    let suppress = false;
-    if (cleanLabel && !selected && !editing && siblings.length > 1) {
-      const anySiblingActive = siblings.some((e) => isSel(e) || isEdit(e));
-      groupCount = siblings.length;
-      if (anySiblingActive) {
-        suppress = true;
-      } else {
-        const scored = siblings.map((e, idx) => {
+    return { edge, idx, cleanLabel, selected: isSel(edge), editing: isEdit(edge) };
+  });
+  const groups = new Map();
+  for (const row of rows) {
+    if (!row.cleanLabel) continue;
+    const { edge, cleanLabel } = row;
+    let byLabel = groups.get(edge.target);
+    if (!byLabel) {
+      byLabel = new Map();
+      groups.set(edge.target, byLabel);
+    }
+    let members = byLabel.get(cleanLabel);
+    if (!members) {
+      members = [];
+      byLabel.set(cleanLabel, members);
+    }
+    members.push(row);
+  }
+  const resolvedGroups = new Map();
+  for (const [target, byLabel] of groups) {
+    let resolvedByLabel = null;
+    for (const [cleanLabel, members] of byLabel) {
+      if (members.length <= 1) continue;
+      let anySiblingActive = false;
+      for (const m of members) {
+        if (m.selected || m.editing) {
+          anySiblingActive = true;
+          break;
+        }
+      }
+      let representativeId = null;
+      if (!anySiblingActive) {
+        const scored = members.map((m) => {
+          const e = m.edge;
           const sp = pos[e.source] || { x: 0, y: 0 };
           const tp = pos[e.target] || { x: 0, y: 0 };
           const dx = Math.abs((tp.x ?? 0) - (sp.x ?? 0));
           const dy = Math.abs((tp.y ?? 0) - (sp.y ?? 0));
-          return { edge: e, span: dx + dy * 0.35, dy, idx };
+          return { edge: e, span: dx + dy * 0.35, dy, idx: m.idx };
         });
         scored.sort((a, b) => a.span - b.span || a.dy - b.dy || a.idx - b.idx);
-        const representative = scored[0] && scored[0].edge;
-        if (representative && representative.id !== edge.id) suppress = true;
+        representativeId = scored[0] && scored[0].edge.id;
+      }
+      if (!resolvedByLabel) {
+        resolvedByLabel = new Map();
+        resolvedGroups.set(target, resolvedByLabel);
+      }
+      resolvedByLabel.set(cleanLabel, {
+        count: members.length,
+        anySiblingActive,
+        representativeId,
+      });
+    }
+  }
+  const meta = new Map();
+  for (const row of rows) {
+    const { edge, cleanLabel, selected, editing } = row;
+    let groupCount = 1;
+    let suppress = false;
+    if (cleanLabel && !selected && !editing) {
+      const group = resolvedGroups.get(edge.target)?.get(cleanLabel);
+      if (group) {
+        groupCount = group.count;
+        suppress = group.anySiblingActive || group.representativeId !== edge.id;
       }
     }
     const showPill = Boolean((edge.label || selected) && !editing && !suppress);
@@ -138,8 +179,8 @@ export function estimateEdgeAnchor({ edge, nodesById, positions, nodeSizes, layo
       targetPosition: 'left',
     };
   }
-  const geom = computeEdgeGeometry({ ...endpoints, bend });
-  return { x: geom.centerX, y: geom.centerY, ...endpoints };
+  const center = computeEdgeCenter({ ...endpoints, bend });
+  return { x: center.centerX, y: center.centerY, ...endpoints };
 }
 
 function rectsOverlap(a, b) {
@@ -150,20 +191,66 @@ function boxAt(cx, cy, w, h) {
   return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };
 }
 
-function hitsPlaced(box, placed, gap) {
-  for (const p of placed) {
-    if (box.x1 < p.box.x2 + gap && box.x2 > p.box.x1 - gap && box.y1 < p.box.y2 + gap && box.y2 > p.box.y1 - gap) {
-      return true;
-    }
-  }
-  return false;
+const GRID_CELL = 128;
+const GRID_COL_OFFSET = 1048576;
+const GRID_COLS = 2097152;
+
+function cellKey(cx, cy) {
+  return cy * GRID_COLS + (cx + GRID_COL_OFFSET);
 }
 
-function hitsSoft(box, softBoxes) {
-  for (const r of softBoxes) {
-    if (rectsOverlap(box, r)) return true;
-  }
-  return false;
+/** 轻量网格索引：插入矩形、查询与给定区域相交的候选，仅用于加速精确相交判断 */
+function createBoxGrid(cellSize) {
+  const cells = new Map();
+  return {
+    insert(box) {
+      const cx1 = Math.floor(box.x1 / cellSize);
+      const cx2 = Math.floor(box.x2 / cellSize);
+      const cy1 = Math.floor(box.y1 / cellSize);
+      const cy2 = Math.floor(box.y2 / cellSize);
+      for (let cy = cy1; cy <= cy2; cy += 1) {
+        for (let cx = cx1; cx <= cx2; cx += 1) {
+          const key = cellKey(cx, cy);
+          let bucket = cells.get(key);
+          if (!bucket) {
+            bucket = [];
+            cells.set(key, bucket);
+          }
+          bucket.push(box);
+        }
+      }
+    },
+    hits(x1, y1, x2, y2, test) {
+      const cx1 = Math.floor(x1 / cellSize);
+      const cx2 = Math.floor(x2 / cellSize);
+      const cy1 = Math.floor(y1 / cellSize);
+      const cy2 = Math.floor(y2 / cellSize);
+      for (let cy = cy1; cy <= cy2; cy += 1) {
+        for (let cx = cx1; cx <= cx2; cx += 1) {
+          const bucket = cells.get(cellKey(cx, cy));
+          if (!bucket) continue;
+          for (const box of bucket) {
+            if (test(box)) return true;
+          }
+        }
+      }
+      return false;
+    },
+  };
+}
+
+function hitsPlaced(box, placedGrid, gap) {
+  return placedGrid.hits(
+    box.x1 - gap,
+    box.y1 - gap,
+    box.x2 + gap,
+    box.y2 + gap,
+    (p) => box.x1 < p.x2 + gap && box.x2 > p.x1 - gap && box.y1 < p.y2 + gap && box.y2 > p.y1 - gap,
+  );
+}
+
+function hitsSoft(box, softGrid) {
+  return softGrid.hits(box.x1, box.y1, box.x2, box.y2, (r) => rectsOverlap(box, r));
 }
 
 /** 生成围绕原点的候选偏移（按距离升序、确定性去重） */
@@ -174,7 +261,8 @@ function buildCandidates(maxRadius, step, dirs) {
     const k = `${dx},${dy}`;
     if (seen.has(k)) return;
     seen.add(k);
-    out.push({ dx, dy, r2: dx * dx + dy * dy });
+    const r2 = dx * dx + dy * dy;
+    out.push({ dx, dy, r2, dist: Math.sqrt(r2) });
   };
   push(0, 0);
   for (let r = step; r <= maxRadius; r += step) {
@@ -198,17 +286,17 @@ const WIDE_CANDIDATES = buildCandidates(FALLBACK_RADIUS, 16, 16);
  * @returns {Map<string,{x:number,y:number,shifted:boolean,leaderDist:number}>}
  */
 export function computeLabelPlacements({ items, obstacles, gap = PILL_GAP }) {
-  const softBoxes = [];
-  for (const r of (obstacles && obstacles.rects) || []) softBoxes.push(r);
+  const softGrid = createBoxGrid(GRID_CELL);
+  for (const r of (obstacles && obstacles.rects) || []) softGrid.insert(r);
   for (const p of (obstacles && obstacles.ports) || []) {
-    softBoxes.push({
+    softGrid.insert({
       x1: p.x - PORT_CLEAR_RADIUS,
       y1: p.y - PORT_CLEAR_RADIUS,
       x2: p.x + PORT_CLEAR_RADIUS,
       y2: p.y + PORT_CLEAR_RADIUS,
     });
   }
-  const placed = [];
+  const placedGrid = createBoxGrid(GRID_CELL);
   const result = new Map();
 
   for (const item of items || []) {
@@ -217,15 +305,16 @@ export function computeLabelPlacements({ items, obstacles, gap = PILL_GAP }) {
     // 主搜索：距离 + 压节点罚分最小，且绝不与已放标签重叠
     let best = null;
     for (const c of NEAR_CANDIDATES) {
+      // 候选按距离升序：剩余候选的分数不可能低于当前最优时提前收束
+      if (best && c.dist >= best.score - 1e-9) break;
       const cx = anchorX + c.dx;
       const cy = anchorY + c.dy;
       const box = boxAt(cx, cy, width, height);
-      if (hitsPlaced(box, placed, gap)) continue;
-      const soft = hitsSoft(box, softBoxes);
-      const score = Math.sqrt(c.r2) + (soft ? NODE_PENALTY : 0);
+      if (hitsPlaced(box, placedGrid, gap)) continue;
+      const soft = hitsSoft(box, softGrid);
+      const score = c.dist + (soft ? NODE_PENALTY : 0);
       if (!best || score < best.score - 1e-9) {
         best = { score, x: cx, y: cy, box };
-        if (score <= Math.sqrt(c.r2) + 1e-9) break; // 已是最贴近的无遮挡点，且候选按距离升序
       }
     }
     if (best) {
@@ -236,13 +325,13 @@ export function computeLabelPlacements({ items, obstacles, gap = PILL_GAP }) {
         const cx = anchorX + c.dx;
         const cy = anchorY + c.dy;
         const box = boxAt(cx, cy, width, height);
-        if (hitsPlaced(box, placed, gap)) continue;
+        if (hitsPlaced(box, placedGrid, gap)) continue;
         chosen = { x: cx, y: cy, box };
         break;
       }
     }
     if (!chosen) chosen = { x: anchorX, y: anchorY + FALLBACK_RADIUS + 200, box: boxAt(anchorX, anchorY + FALLBACK_RADIUS + 200, width, height) };
-    placed.push({ box: chosen.box });
+    placedGrid.insert(chosen.box);
     const dist = Math.hypot(chosen.x - anchorX, chosen.y - anchorY);
     result.set(key, {
       x: Math.round(chosen.x * 100) / 100,
