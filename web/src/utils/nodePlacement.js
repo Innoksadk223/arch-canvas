@@ -268,10 +268,10 @@ export function computeGentlePan({
     return { dx: 0, dy: 0, zoom, clamped: false };
   }
 
-  const fitAxis = (min, max, lo, hi) => {
+  const fitAxis = (min, max, lo, hi, alignStart = false) => {
     const size = max - min;
     const area = hi - lo;
-    if (size > area + 0.01) return null;
+    if (size > area + 0.01) return alignStart ? lo - min : null;
     if (min < lo) return lo - min;
     if (max > hi) return hi - max;
     return 0;
@@ -296,17 +296,9 @@ export function computeGentlePan({
     bottom: safe.bottom - padY,
   };
 
-  const focusAxis = (min, max, lo, hi) => {
-    const size = max - min;
-    const area = hi - lo;
-    if (size > area + 0.01) return lo - min; // 新卡本身也装不下：对齐可视区起始边
-    if (min < lo) return lo - min;
-    if (max > hi) return hi - max;
-    return 0;
-  };
-
-  let dx = dxFit !== null ? dxFit : focusAxis(f.left, f.right, inner.left, inner.right);
-  let dy = dyFit !== null ? dyFit : focusAxis(f.top, f.bottom, inner.top, inner.bottom);
+  // 新卡本身也装不下时对齐可视区起始边
+  let dx = dxFit !== null ? dxFit : fitAxis(f.left, f.right, inner.left, inner.right, true);
+  let dy = dyFit !== null ? dyFit : fitAxis(f.top, f.bottom, inner.top, inner.bottom, true);
 
   // 若 union 某一轴放得下，另一轴需聚焦新卡；尽量在不挤走新卡的前提下把次要卡片也带进画面
   if (secondaryRect) {

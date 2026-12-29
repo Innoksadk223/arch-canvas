@@ -10,7 +10,7 @@ import {
   getUiState,
   updateUiState,
 } from '../api/client.js';
-import { serializeDoc, parseArchMd, normalizeDetailText, makeEdgeId, normalizeEdgeDirection } from '../utils/archDsl.js';
+import { serializeDoc, parseArchMd, normalizeDetailText, normalizeEdgeDirection } from '../utils/archDsl.js';
 import { estimateTokens } from '../utils/tokens.js';
 import {
   parseBoardIdFromLocation,
@@ -36,7 +36,6 @@ import {
   computeBatchAlignment,
 } from '../utils/batchOps.js';
 import {
-  NODE_W,
   DEFAULT_DIR,
   isFinitePos,
   clonePositions,
@@ -48,7 +47,6 @@ import {
   findNextNodeId,
   createNode,
   sameNodeContent,
-  findFreePosition,
   computeDagreLayout,
   computeTidyLayout,
   reconcilePositions,
@@ -79,7 +77,7 @@ import {
   sameValueList,
   samePositionMap,
   sameEdgeBends,
-  sanitizeSelectionForDoc,
+  sanitizeSelectionForDoc as sanitizeSelectionAfterDoc,
   applyPositionChanges as applyPositionChangesPure,
 } from '../utils/stateDiff.js';
 
@@ -139,6 +137,73 @@ function initialTheme() {
 function initialDir() {
   const v = readStorage(STORAGE_KEYS.dir);
   return v === 'TB' ? 'TB' : DEFAULT_DIR;
+}
+
+/** 清理单飞保存的定时器；resetSavePending 同时丢弃尚未发送的三类保存标记 */
+function clearSaveTimer(s) {
+  if (s.timer) {
+    clearTimeout(s.timer);
+    s.timer = null;
+    s.timerDue = 0;
+  }
+}
+
+function resetSavePending(s) {
+  s.semantic = false;
+  s.positions = false;
+  s.viewport = null;
+}
+
+/** 用服务端返回的方案构造文档、坐标、选区、列表摘要与弯折（加载/外部同步/源码保存共用） */
+function buildBoardSyncState({ board, prevDoc, prevPositions, prevSelection, prevBoards, direction }) {
+  const prevIdSet = new Set(prevDoc.nodes.map((n) => n.id));
+  const serverPos = board.layout?.positions || {};
+  const partial = {};
+  for (const n of board.nodes) {
+    const sp = serverPos[n.id];
+    if (isFinitePos(sp)) partial[n.id] = { x: Math.round(sp.x), y: Math.round(sp.y) };
+    else if (prevIdSet.has(n.id) && isFinitePos(prevPositions[n.id])) {
+      partial[n.id] = { x: Math.round(prevPositions[n.id].x), y: Math.round(prevPositions[n.id].y) };
+    }
+  }
+  const { positions: nextPositions, changed: filled } = fillMissingPositions(
+    board.nodes,
+    board.edges,
+    partial,
+    direction,
+  );
+  const prevMap = new Map(prevDoc.nodes.map((n) => [n.id, n]));
+  const changedIds = [];
+  for (const n of board.nodes) {
+    const p = prevMap.get(n.id);
+    if (!p || !sameNodeContent(p, n)) changedIds.push(n.id);
+  }
+  const nextDoc = {
+    id: board.id,
+    title: board.title,
+    desc: board.desc,
+    nodes: cloneNodes(board.nodes),
+    edges: cloneEdges(board.edges),
+    revision: board.revision,
+    updatedAt: board.updatedAt,
+    archMd: board.archMd,
+  };
+  const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
+  const nextSel = sanitizeSelectionAfterDoc(nextDoc, prevSelection);
+  const nextBoards = prevBoards.map((b) =>
+    b.id === board.id
+      ? {
+          ...b,
+          title: board.title,
+          desc: board.desc,
+          nodeCount: board.nodes.length,
+          edgeCount: board.edges.length,
+          revision: board.revision,
+          updatedAt: board.updatedAt,
+        }
+      : b,
+  );
+  return { nextDoc, nextPositions, nextEdgeBends, nextSel, nextBoards, prevMap, changedIds, filled };
 }
 
 /** 画布状态与持久化中心：乐观更新、单飞保存队列、失败回滚、撤销重做、SSE 热同步 */
@@ -280,7 +345,6 @@ export function useBoardStore() {
 
   const selectedNode = selection?.type === 'node' ? doc.nodes.find((n) => n.id === selection.id) || null : null;
   const selectedEdge = selection?.type === 'edge' ? doc.edges.find((e) => e.id === selection.id) || null : null;
-  const multiSelectedCount = multiSelection.length >= 2 ? multiSelection.length : 0;
   const canUndo = historyRef.current.past.length > 0;
   const canRedo = historyRef.current.future.length > 0;
   const effectiveMode = spacePanning ? 'pan' : canvasMode;
@@ -373,11 +437,6 @@ export function useBoardStore() {
     return boards.map((b) => (b.id === id ? { ...b, ...patch } : b));
   }
 
-  /** 替换文档后清理已失效的选区引用 */
-  function sanitizeSelectionAfterDoc(nextDoc, selection) {
-    return sanitizeSelectionForDoc(selection, nextDoc);
-  }
-
   /** 记录服务端已确认快照（保存成功/回滚对齐共用） */
   function setConfirmed(snap) {
     confirmedRef.current = {
@@ -389,6 +448,18 @@ export function useBoardStore() {
       positions: clonePositions(snap.positions),
       edgeBends: cloneEdgeBends(snap.edgeBends),
     };
+  }
+
+  function confirmBoardSnapshot(record, positions, edgeBends, boardId = record.id) {
+    setConfirmed({
+      boardId,
+      title: record.title,
+      desc: record.desc,
+      nodes: record.nodes,
+      edges: record.edges,
+      positions,
+      edgeBends,
+    });
   }
 
   // ---------- 上次打开的方案：localStorage + 服务端 UI 状态双保险 ----------
@@ -557,15 +628,12 @@ export function useBoardStore() {
       syncState({ boards: nextBoards });
     }
     if (kind === 'semantic' || kind === 'positions') {
-      setConfirmed({
+      confirmBoardSnapshot(
+        board,
+        board.layout?.positions || sent.positions,
+        pruneEdgeBends(board.layout?.edgeBends || sent.edgeBends || {}, board.edges),
         boardId,
-        title: board.title,
-        desc: board.desc,
-        nodes: board.nodes,
-        edges: board.edges,
-        positions: board.layout?.positions || sent.positions,
-        edgeBends: pruneEdgeBends(board.layout?.edgeBends || sent.edgeBends || {}, board.edges),
-      });
+      );
     } else if (kind === 'viewport') {
       lastSavedViewportRef.current = sent.viewport;
     }
@@ -596,11 +664,7 @@ export function useBoardStore() {
 
     if (kind === 'semantic') {
       // 语义保存失败：文档、坐标以及请求发出后排队的新语义变更一并回滚到上次已确认快照，明确提示
-      if (s.timer) {
-        clearTimeout(s.timer);
-        s.timer = null;
-        s.timerDue = 0;
-      }
+      clearSaveTimer(s);
       s.semantic = false;
       s.positions = false;
       if (sameBoard && sameConf) {
@@ -683,20 +747,14 @@ export function useBoardStore() {
   function runSaveLoop() {
     const s = saveRef.current;
     if (s.running) return s.running;
-    if (s.timer) {
-      clearTimeout(s.timer);
-      s.timer = null;
-      s.timerDue = 0;
-    }
+    clearSaveTimer(s);
     let stoppedByFailure = false;
     const loop = (async () => {
       while (!s.disposed) {
         const lr = liveRef.current;
         const boardId = lr.doc.id;
         if (!boardId) {
-          s.semantic = false;
-          s.positions = false;
-          s.viewport = null;
+          resetSavePending(s);
           break;
         }
         if (s.semantic) {
@@ -808,11 +866,7 @@ export function useBoardStore() {
 
   async function flushSave() {
     const s = saveRef.current;
-    if (s.timer) {
-      clearTimeout(s.timer);
-      s.timer = null;
-      s.timerDue = 0;
-    }
+    clearSaveTimer(s);
     const failureSeqBefore = s.failureSeq;
     for (let i = 0; i < 4; i += 1) {
       if (s.running) {
@@ -934,49 +988,23 @@ export function useBoardStore() {
   function applyExternalBoard(board, opts = {}) {
     const lr = liveRef.current;
     const prevDoc = lr.doc;
-    const prevPositions = lr.positions;
-    const prevIdSet = new Set(prevDoc.nodes.map((n) => n.id));
-    const serverPos = board.layout?.positions || {};
-    const partial = {};
-    for (const n of board.nodes) {
-      const sp = serverPos[n.id];
-      if (isFinitePos(sp)) partial[n.id] = { x: Math.round(sp.x), y: Math.round(sp.y) };
-      else if (prevIdSet.has(n.id) && isFinitePos(prevPositions[n.id])) {
-        partial[n.id] = { x: Math.round(prevPositions[n.id].x), y: Math.round(prevPositions[n.id].y) };
-      }
-    }
-    const { positions: nextPositions, changed: filled } = fillMissingPositions(
-      board.nodes,
-      board.edges,
-      partial,
-      layoutDirRef.current,
-    );
-    const prevMap = new Map(prevDoc.nodes.map((n) => [n.id, n]));
-    const changedIds = [];
-    for (const n of board.nodes) {
-      const p = prevMap.get(n.id);
-      if (!p || !sameNodeContent(p, n)) changedIds.push(n.id);
-    }
-    const nextDoc = {
-      id: board.id,
-      title: board.title,
-      desc: board.desc,
-      nodes: cloneNodes(board.nodes),
-      edges: cloneEdges(board.edges),
-      revision: board.revision,
-      updatedAt: board.updatedAt,
-      archMd: board.archMd,
-    };
-    const nextSel = sanitizeSelectionAfterDoc(nextDoc, lr.selection);
-    const nextBoards = patchBoardSummary(lr.boards, board.id, {
-      title: board.title,
-      desc: board.desc,
-      nodeCount: board.nodes.length,
-      edgeCount: board.edges.length,
-      revision: board.revision,
-      updatedAt: board.updatedAt,
+    const {
+      nextDoc,
+      nextPositions,
+      nextEdgeBends,
+      nextSel,
+      nextBoards,
+      prevMap,
+      changedIds,
+      filled,
+    } = buildBoardSyncState({
+      board,
+      prevDoc,
+      prevPositions: lr.positions,
+      prevSelection: lr.selection,
+      prevBoards: lr.boards,
+      direction: layoutDirRef.current,
     });
-    const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
     syncState({
       doc: nextDoc,
       positions: nextPositions,
@@ -987,15 +1015,7 @@ export function useBoardStore() {
       boards: nextBoards,
       saving: 'saved',
     });
-    setConfirmed({
-      boardId: board.id,
-      title: board.title,
-      desc: board.desc,
-      nodes: board.nodes,
-      edges: board.edges,
-      positions: nextPositions,
-      edgeBends: nextEdgeBends,
-    });
+    confirmBoardSnapshot(board, nextPositions, nextEdgeBends);
     if (aliveRef.current) setLastSyncedAt(Date.now());
     resetHistory();
     if (changedIds.length) flashHighlight(changedIds);
@@ -1244,14 +1264,8 @@ export function useBoardStore() {
     draggingRef.current = false;
     dragBaselineRef.current = null;
     const s = saveRef.current;
-    if (s.timer) {
-      clearTimeout(s.timer);
-      s.timer = null;
-      s.timerDue = 0;
-    }
-    s.semantic = false;
-    s.positions = false;
-    s.viewport = null;
+    clearSaveTimer(s);
+    resetSavePending(s);
     syncState({
       doc: { ...EMPTY_DOC },
       positions: {},
@@ -1269,6 +1283,16 @@ export function useBoardStore() {
     setLoadingBoard(false);
     setViewportTarget(null);
     persistLastBoard(null);
+  }
+
+  /** 按 URL → 服务端上次打开 → 本地记忆 → 第一张的优先级选择初始方案 */
+  function pickInitialBoard(boards, serverState) {
+    return pickInitialBoardId({
+      boards,
+      urlId: parseBoardIdFromLocation(typeof window !== 'undefined' ? window.location : null),
+      serverState,
+      localId: readSavedBoardId(),
+    });
   }
 
   async function loadBoard(id, opts = {}) {
@@ -1296,15 +1320,7 @@ export function useBoardStore() {
         archMd: board.archMd || '',
       };
       const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
-      setConfirmed({
-        boardId: board.id,
-        title: nextDoc.title,
-        desc: nextDoc.desc,
-        nodes: nextDoc.nodes,
-        edges: nextDoc.edges,
-        positions: nextPositions,
-        edgeBends: nextEdgeBends,
-      });
+      confirmBoardSnapshot(nextDoc, nextPositions, nextEdgeBends);
       setPendingExternal(null);
       syncState({
         doc: nextDoc,
@@ -1320,14 +1336,8 @@ export function useBoardStore() {
         saving: 'saved',
       });
       const s = saveRef.current;
-      if (s.timer) {
-        clearTimeout(s.timer);
-        s.timer = null;
-        s.timerDue = 0;
-      }
-      s.semantic = false;
-      s.positions = false;
-      s.viewport = null;
+      clearSaveTimer(s);
+      resetSavePending(s);
       lastSavedViewportRef.current = board.layout?.viewport || null;
       resetHistory();
       persistLastBoard(board.id);
@@ -1382,12 +1392,7 @@ export function useBoardStore() {
         return;
       }
       if (!curDocId || !list.some((b) => b.id === curDocId)) {
-        const pick = pickInitialBoardId({
-          boards: list,
-          urlId: parseBoardIdFromLocation(typeof window !== 'undefined' ? window.location : null),
-          serverState: uiState,
-          localId: readSavedBoardId(),
-        });
+        const pick = pickInitialBoard(list, uiState);
         if (pick.id) await loadBoard(pick.id);
         else setLoadingBoard(false);
       } else {
@@ -1430,12 +1435,7 @@ export function useBoardStore() {
       } catch {
         /* 沿用最近一次服务端状态快照 */
       }
-      const pick = pickInitialBoardId({
-        boards: list,
-        urlId: parseBoardIdFromLocation(typeof window !== 'undefined' ? window.location : null),
-        serverState: uiState,
-        localId: readSavedBoardId(),
-      });
+      const pick = pickInitialBoard(list, uiState);
       return pick.id ? await loadBoard(pick.id) : false;
     }
     await reloadBoards();
@@ -1566,17 +1566,11 @@ export function useBoardStore() {
     // 一旦 DELETE 失败，恢复这些标记并继续保存，绝不静默丢编辑。
     const suspended = { semantic: false, positions: false, viewport: null };
     const suspendPendingSaves = () => {
-      if (s.timer) {
-        clearTimeout(s.timer);
-        s.timer = null;
-        s.timerDue = 0;
-      }
+      clearSaveTimer(s);
       if (s.semantic) suspended.semantic = true;
       if (s.positions) suspended.positions = true;
       if (s.viewport) suspended.viewport = s.viewport;
-      s.semantic = false;
-      s.positions = false;
-      s.viewport = null;
+      resetSavePending(s);
     };
     const restorePendingSaves = () => {
       if (suspended.semantic) s.semantic = true;
@@ -1615,14 +1609,8 @@ export function useBoardStore() {
       }
 
       // DELETE 成功后再丢弃挂起的旧方案保存标记，避免向已删除方案续写
-      if (s.timer) {
-        clearTimeout(s.timer);
-        s.timer = null;
-        s.timerDue = 0;
-      }
-      s.semantic = false;
-      s.positions = false;
-      s.viewport = null;
+      clearSaveTimer(s);
+      resetSavePending(s);
 
       // 2) DELETE 返回后再刷新列表；绝不与 DELETE 并发，也不在删除前新建
       const list = await refreshBoards();
@@ -1812,11 +1800,6 @@ export function useBoardStore() {
     setTimeout(() => maybeApplyPendingExternal(), 0);
   }
 
-  function notifyEditing(active) {
-    if (active) startInlineEdit();
-    else endInlineEdit();
-  }
-
   // ---------- 文档编辑操作 ----------
   function mutateDoc(mutator, { coalesceKey = null } = {}) {
     const lr = liveRef.current;
@@ -1893,6 +1876,17 @@ export function useBoardStore() {
     }));
   }
 
+  /** 按纯函数计算节点新标签，仅在净变化时写入（形态/颜色/完成态共用） */
+  function updateNodeTags(nodeId, compute) {
+    const lr = liveRef.current;
+    const node = lr.doc.nodes.find((n) => n.id === nodeId);
+    if (!node) return false;
+    const curTags = Array.isArray(node.tags) ? node.tags : [];
+    const nextTags = compute(curTags, node);
+    if (sameValueList(curTags, nextTags)) return false;
+    return updateNodeField(nodeId, 'tags', nextTags, { coalesce: false });
+  }
+
   /**
    * 设置卡片形态标记：'auto' 移除标记；其余 7 个 token
    * （general | task | idea | question | points | horizontal | compare）写回唯一标记。
@@ -1900,24 +1894,14 @@ export function useBoardStore() {
    */
   const FORM_MARKER_TOKENS = ['general', 'task', 'idea', 'question', 'points', 'horizontal', 'compare'];
   function setNodeForm(nodeId, form) {
-    const lr = liveRef.current;
-    const node = lr.doc.nodes.find((n) => n.id === nodeId);
-    if (!node) return false;
     const nextMarker = form === 'auto' || form == null ? null : form;
     if (nextMarker && !FORM_MARKER_TOKENS.includes(nextMarker)) return false;
-    const nextTags = setFormMarker(node.tags, nextMarker);
-    if (nextTags.length === node.tags.length && nextTags.every((t, i) => t === node.tags[i])) return false;
-    return updateNodeField(nodeId, 'tags', nextTags, { coalesce: false });
+    return updateNodeTags(nodeId, (tags) => setFormMarker(tags, nextMarker));
   }
 
   /** 设置卡片颜色：颜色以隐藏标记 #颜色:<色名> 存在 tags 里；null / 'auto' 移除标记 */
   function setNodeColor(nodeId, color) {
-    const lr = liveRef.current;
-    const node = lr.doc.nodes.find((n) => n.id === nodeId);
-    if (!node) return false;
-    const nextTags = setCardColor(node.tags, color);
-    if (nextTags.length === node.tags.length && nextTags.every((t, i) => t === node.tags[i])) return false;
-    return updateNodeField(nodeId, 'tags', nextTags, { coalesce: false });
+    return updateNodeTags(nodeId, (tags) => setCardColor(tags, color));
   }
 
   /** 批量修改卡片颜色（null / 'default' 移除颜色标记）；单次撤销 */
@@ -1977,21 +1961,14 @@ export function useBoardStore() {
 
   /** 设置任务完成态：true 写入唯一 `状态:完成` 隐藏标记，false 移除全部状态标记；支持撤销/重做与保存失败回滚 */
   function setNodeTaskDone(nodeId, done) {
-    const lr = liveRef.current;
-    const node = lr.doc.nodes.find((n) => n.id === nodeId);
-    if (!node) return false;
-    const tags = Array.isArray(node.tags) ? node.tags : [];
-    const nextTags = setTaskDone(tags, Boolean(done));
-    if (nextTags.length === tags.length && nextTags.every((t, i) => t === tags[i])) return false;
-    return updateNodeField(nodeId, 'tags', nextTags, { coalesce: false });
+    return updateNodeTags(nodeId, (tags) => setTaskDone(tags, Boolean(done)));
   }
 
   /** 乐观切换任务完成态（卡面勾选框 / 抽屉开关共用）；撤销栈与保存回滚沿用统一文档管线 */
   function toggleTaskDone(nodeId) {
     const lr = liveRef.current;
-    const node = lr.doc.nodes.find((n) => n.id === nodeId);
-    if (!node) return false;
-    return setNodeTaskDone(nodeId, !readTaskDone(Array.isArray(node.tags) ? node.tags : []));
+    if (!lr.doc.nodes.some((n) => n.id === nodeId)) return false;
+    return updateNodeTags(nodeId, (tags) => setTaskDone(tags, !readTaskDone(tags)));
   }
 
   // ---------- 对照卡双栏动作（乐观更新 + 撤销/重做，统一经 mutateDoc 保存与回滚） ----------
@@ -2041,25 +2018,11 @@ export function useBoardStore() {
     const lr = liveRef.current;
     const node = lr.doc.nodes.find((n) => n.id === nodeId);
     if (!node) return false;
-    let next;
-    if (typeof updater === 'function') {
-      const cols = parseCompareColumns(node);
-      next = updater(cols, node);
-      if (next && !Array.isArray(next.details) && typeof next.detail !== 'string' && (Array.isArray(next.left) || Array.isArray(next.right))) {
-        next = formatCompareDetails(next);
-      }
-    } else {
-      next = updater;
-      if (next && !Array.isArray(next.details) && typeof next.detail !== 'string' && (Array.isArray(next.left) || Array.isArray(next.right))) {
-        next = formatCompareDetails(next);
-      }
+    const next = typeof updater === 'function' ? updater(parseCompareColumns(node), node) : updater;
+    if (next && !Array.isArray(next.details) && typeof next.detail !== 'string' && (Array.isArray(next.left) || Array.isArray(next.right))) {
+      return applyComparePatch(nodeId, formatCompareDetails(next));
     }
     return applyComparePatch(nodeId, next);
-  }
-
-  /** updateCompareColumns 的别名（语义更直白：直接更新对照卡的 detail/details） */
-  function updateCompareDetails(nodeId, updater) {
-    return updateCompareColumns(nodeId, updater);
   }
 
   /** 一键互换左右栏（含显式栏头与条目） */
@@ -2373,6 +2336,53 @@ export function useBoardStore() {
     }
   }
 
+  /** 为即将新增的卡片计算贴身落位与级联排挤 */
+  function placeNewNode(lr, newId, own, { sourceId = null, mode = 'free', preferred = null } = {}) {
+    const positionsMap = livePositionsFor(lr.doc.nodes, lr.positions);
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const sourceRect = sourceId ? rectForNode(sourceId, positionsMap, sizes) : null;
+    return settleNewNodePlacement({
+      sourceRect,
+      newNode: { id: newId, ...own },
+      positions: positionsMap,
+      sizes,
+      direction: layoutDirRef.current,
+      mode,
+      preferred,
+      sourceId,
+    });
+  }
+
+  /** 新卡落位后的公共提交：入撤销栈、写文档与坐标、记录二段校正并触发轻柔跟随 */
+  function commitNewNode({ lr, node, placement, addedEdges = null, sourceId = null, mode, direction, preferred = null }) {
+    const id = node.id;
+    pushPast(snapshotNow());
+    const edges = addedEdges === null ? lr.doc.edges : [...lr.doc.edges, ...addedEdges];
+    const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node], edges };
+    const nextPositions = { ...lr.positions, ...placement.displaced, [id]: placement.newPosition };
+    pendingPlacementRef.current = {
+      nodeId: id,
+      sourceId,
+      mode,
+      direction,
+      preferred,
+      placedPosition: placement.newPosition,
+      createdAt: Date.now(),
+      corrected: false,
+    };
+    syncState({
+      doc: nextDoc,
+      positions: nextPositions,
+      selection: { type: 'node', id },
+      drawerOpen: true,
+      drawerTab: 'inspect',
+      editingEdgeId: null,
+    });
+    scheduleSave({ semantic: true, delay: 120 });
+    scheduleGentleFollow(id, sourceId);
+    return id;
+  }
+
   function addBoardNode(position) {
     const lr = liveRef.current;
     if (!lr.doc.id) return null;
@@ -2401,43 +2411,8 @@ export function useBoardStore() {
       const center = safeRectCenterToFlow({ safeRect: safeRectForPlacement(true), viewport: vp });
       preferred = { x: center.x - own.width / 2, y: center.y - own.height / 2 };
     }
-    const positionsMap = livePositionsFor(lr.doc.nodes, lr.positions);
-    const sizes = currentSizesMap(lr.doc.nodes);
-    const sourceRect = sourceId ? rectForNode(sourceId, positionsMap, sizes) : null;
-    const placement = settleNewNodePlacement({
-      sourceRect,
-      newNode: { id, ...own },
-      positions: positionsMap,
-      sizes,
-      direction: dir,
-      mode,
-      preferred,
-      sourceId,
-    });
-    pushPast(snapshotNow());
-    const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node] };
-    const nextPositions = { ...lr.positions, ...placement.displaced, [id]: placement.newPosition };
-    pendingPlacementRef.current = {
-      nodeId: id,
-      sourceId,
-      mode,
-      direction: dir,
-      preferred,
-      placedPosition: placement.newPosition,
-      createdAt: Date.now(),
-      corrected: false,
-    };
-    syncState({
-      doc: nextDoc,
-      positions: nextPositions,
-      selection: { type: 'node', id },
-      drawerOpen: true,
-      drawerTab: 'inspect',
-      editingEdgeId: null,
-    });
-    scheduleSave({ semantic: true, delay: 120 });
-    scheduleGentleFollow(id, sourceId);
-    return id;
+    const placement = placeNewNode(lr, id, own, { sourceId, mode, preferred });
+    return commitNewNode({ lr, node, placement, sourceId, mode, direction: dir, preferred });
   }
 
   function addSerialChild(sourceId) {
@@ -2454,43 +2429,17 @@ export function useBoardStore() {
     const newId = findNextNodeId(lr.doc.nodes);
     const node = createNode(newId);
     const own = estimateNodeSize(node);
-    const positionsMap = livePositionsFor(lr.doc.nodes, lr.positions);
-    const sizes = currentSizesMap(lr.doc.nodes);
-    const sourceRect = rectForNode(sid, positionsMap, sizes);
-    const placement = settleNewNodePlacement({
-      sourceRect,
-      newNode: { id: newId, ...own },
-      positions: positionsMap,
-      sizes,
-      direction: dir,
-      mode: 'child',
-      sourceId: sid,
-    });
+    const placement = placeNewNode(lr, newId, own, { sourceId: sid, mode: 'child' });
     const edge = { id: `${sid}->${newId}`, source: sid, target: newId, label: '' };
-    pushPast(snapshotNow());
-    const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node], edges: [...lr.doc.edges, edge] };
-    const nextPositions = { ...lr.positions, ...placement.displaced, [newId]: placement.newPosition };
-    pendingPlacementRef.current = {
-      nodeId: newId,
+    return commitNewNode({
+      lr,
+      node,
+      placement,
+      addedEdges: [edge],
       sourceId: sid,
       mode: 'child',
       direction: dir,
-      preferred: null,
-      placedPosition: placement.newPosition,
-      createdAt: Date.now(),
-      corrected: false,
-    };
-    syncState({
-      doc: nextDoc,
-      positions: nextPositions,
-      selection: { type: 'node', id: newId },
-      drawerOpen: true,
-      drawerTab: 'inspect',
-      editingEdgeId: null,
     });
-    scheduleSave({ semantic: true, delay: 120 });
-    scheduleGentleFollow(newId, sid);
-    return newId;
   }
 
   function addSibling(fromId) {
@@ -2507,18 +2456,7 @@ export function useBoardStore() {
     const newId = findNextNodeId(lr.doc.nodes);
     const node = createNode(newId);
     const own = estimateNodeSize(node);
-    const positionsMap = livePositionsFor(lr.doc.nodes, lr.positions);
-    const sizes = currentSizesMap(lr.doc.nodes);
-    const sourceRect = rectForNode(sid, positionsMap, sizes);
-    const placement = settleNewNodePlacement({
-      sourceRect,
-      newNode: { id: newId, ...own },
-      positions: positionsMap,
-      sizes,
-      direction: dir,
-      mode: 'sibling',
-      sourceId: sid,
-    });
+    const placement = placeNewNode(lr, newId, own, { sourceId: sid, mode: 'sibling' });
     // 并列兄弟节点：共享选中节点的上游连线（复制相同来源、关系标签与方向）
     const addedEdges = [];
     const seenSources = new Set();
@@ -2532,30 +2470,40 @@ export function useBoardStore() {
       if (e.direction === 'both' || e.direction === 'none') copy.direction = e.direction;
       addedEdges.push(copy);
     }
-    pushPast(snapshotNow());
-    const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node], edges: [...lr.doc.edges, ...addedEdges] };
-    const nextPositions = { ...lr.positions, ...placement.displaced, [newId]: placement.newPosition };
-    pendingPlacementRef.current = {
-      nodeId: newId,
+    return commitNewNode({
+      lr,
+      node,
+      placement,
+      addedEdges,
       sourceId: sid,
       mode: 'sibling',
       direction: dir,
-      preferred: null,
-      placedPosition: placement.newPosition,
-      createdAt: Date.now(),
-      corrected: false,
-    };
-    syncState({
-      doc: nextDoc,
-      positions: nextPositions,
-      selection: { type: 'node', id: newId },
-      drawerOpen: true,
-      drawerTab: 'inspect',
-      editingEdgeId: null,
     });
-    scheduleSave({ semantic: true, delay: 120 });
-    scheduleGentleFollow(newId, sid);
-    return newId;
+  }
+
+  /** 删除一组节点及其相连连线与坐标/弯折；单卡与批量删除共用同一撤销与保存管线 */
+  function removeNodesFromDoc(ids, { closeDrawerWhenNoSelection = false } = {}) {
+    const lr = liveRef.current;
+    const idSet = new Set(ids);
+    pushPast(snapshotNow());
+    const nextNodes = lr.doc.nodes.filter((n) => !idSet.has(n.id));
+    const nextEdges = lr.doc.edges.filter((e) => !idSet.has(e.source) && !idSet.has(e.target));
+    const nextPositions = { ...lr.positions };
+    for (const id of ids) delete nextPositions[id];
+    const wasSelected = lr.selection?.type === 'node' && idSet.has(lr.selection.id);
+    const nextMulti = lr.multiSelection.filter((id) => !idSet.has(id));
+    const patch = {
+      doc: { ...lr.doc, nodes: nextNodes, edges: nextEdges },
+      positions: nextPositions,
+      edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
+      selection: wasSelected ? null : lr.selection,
+      multiSelection: nextMulti.length >= 2 ? nextMulti : [],
+      editingEdgeId: null,
+    };
+    if (wasSelected || (closeDrawerWhenNoSelection && !patch.selection)) patch.drawerOpen = false;
+    syncState(patch);
+    scheduleSave({ semantic: true, delay: 100 });
+    return true;
   }
 
   /** 按节点 id 乐观删除整张卡片及相连连线（可撤销，保存失败沿用统一回滚管线） */
@@ -2564,27 +2512,7 @@ export function useBoardStore() {
     if (!lr.doc.id || !nodeId) return false;
     const node = lr.doc.nodes.find((n) => n.id === nodeId);
     if (!node) return false;
-    pushPast(snapshotNow());
-    const nextNodes = lr.doc.nodes.filter((n) => n.id !== nodeId);
-    const nextEdges = lr.doc.edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
-    const nextPositions = { ...lr.positions };
-    delete nextPositions[nodeId];
-    const wasSelected = lr.selection?.type === 'node' && lr.selection.id === nodeId;
-    const nextMulti = lr.multiSelection.filter((id) => id !== nodeId);
-    const patch = {
-      doc: { ...lr.doc, nodes: nextNodes, edges: nextEdges },
-      positions: nextPositions,
-      edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
-      multiSelection: nextMulti.length >= 2 ? nextMulti : [],
-      editingEdgeId: null,
-    };
-    if (wasSelected) {
-      patch.selection = null;
-      patch.drawerOpen = false;
-    }
-    syncState(patch);
-    scheduleSave({ semantic: true, delay: 100 });
-    return true;
+    return removeNodesFromDoc([nodeId]);
   }
 
   /** 多选批量删除：安全确认对话框（展示卡片数与被牵连连线数） */
@@ -2605,27 +2533,7 @@ export function useBoardStore() {
     if (!lr.doc.id) return false;
     const valid = sanitizeNodeIdList(ids);
     if (!valid.length) return false;
-    const idSet = new Set(valid);
-    pushPast(snapshotNow());
-    const nextNodes = lr.doc.nodes.filter((n) => !idSet.has(n.id));
-    const nextEdges = lr.doc.edges.filter((e) => !idSet.has(e.source) && !idSet.has(e.target));
-    const nextPositions = { ...lr.positions };
-    for (const id of valid) delete nextPositions[id];
-    let nextSel = lr.selection;
-    if (nextSel?.type === 'node' && idSet.has(nextSel.id)) nextSel = null;
-    const nextMulti = lr.multiSelection.filter((id) => !idSet.has(id));
-    const patch = {
-      doc: { ...lr.doc, nodes: nextNodes, edges: nextEdges },
-      positions: nextPositions,
-      edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
-      selection: nextSel,
-      multiSelection: nextMulti.length >= 2 ? nextMulti : [],
-      editingEdgeId: null,
-    };
-    if (!nextSel) patch.drawerOpen = false;
-    syncState(patch);
-    scheduleSave({ semantic: true, delay: 100 });
-    return true;
+    return removeNodesFromDoc(valid, { closeDrawerWhenNoSelection: true });
   }
 
   /** 打开删除整张卡片的中文确认框（记录标题、节点 id 与相连连线数） */
@@ -2900,45 +2808,26 @@ export function useBoardStore() {
       if (!aliveRef.current) return false;
       const prev = liveRef.current;
       if (prev.doc.id !== id) return true;
-      const serverPos = board.layout?.positions || {};
-      const prevIds = new Set(prev.doc.nodes.map((n) => n.id));
-      const partial = {};
-      for (const n of board.nodes) {
-        const sp = serverPos[n.id];
-        if (isFinitePos(sp)) partial[n.id] = { x: Math.round(sp.x), y: Math.round(sp.y) };
-        else if (prevIds.has(n.id) && isFinitePos(prev.positions[n.id])) partial[n.id] = { x: Math.round(prev.positions[n.id].x), y: Math.round(prev.positions[n.id].y) };
-      }
-      const { positions: nextPositions, changed: filled } = fillMissingPositions(
-        board.nodes,
-        board.edges,
-        partial,
-        layoutDirRef.current,
-      );
-      pushPast(snapshotNow());
-      const nextDoc = {
-        ...prev.doc,
-        title: board.title,
-        desc: board.desc,
-        nodes: cloneNodes(board.nodes),
-        edges: cloneEdges(board.edges),
-        revision: board.revision,
-        updatedAt: board.updatedAt,
-        archMd: board.archMd,
-      };
-      const nextSel = sanitizeSelectionAfterDoc(nextDoc, prev.selection);
-      const nextBoards = patchBoardSummary(prev.boards, id, {
-        title: board.title,
-        desc: board.desc,
-        nodeCount: board.nodes.length,
-        edgeCount: board.edges.length,
-        revision: board.revision,
-        updatedAt: board.updatedAt,
+      const {
+        nextDoc,
+        nextPositions,
+        nextEdgeBends,
+        nextSel,
+        nextBoards,
+        filled,
+      } = buildBoardSyncState({
+        board,
+        prevDoc: prev.doc,
+        prevPositions: prev.positions,
+        prevSelection: prev.selection,
+        prevBoards: prev.boards,
+        direction: layoutDirRef.current,
       });
+      pushPast(snapshotNow());
       // 保存请求返回时若用户已在源码框继续输入，保留新草稿，绝不覆盖丢失
       const latestDraft = prev.sourceDraft;
       const nextLiveMd = serializeDoc(nextDoc);
       const keepNewDraft = latestDraft !== null && latestDraft !== raw && latestDraft !== nextLiveMd;
-      const nextEdgeBends = pruneEdgeBends(cloneEdgeBends(board.layout?.edgeBends), nextDoc.edges);
       syncState({
         doc: nextDoc,
         positions: nextPositions,
@@ -2949,15 +2838,7 @@ export function useBoardStore() {
         boards: nextBoards,
         saving: 'saved',
       });
-      setConfirmed({
-        boardId: id,
-        title: board.title,
-        desc: board.desc,
-        nodes: board.nodes,
-        edges: board.edges,
-        positions: nextPositions,
-        edgeBends: nextEdgeBends,
-      });
+      confirmBoardSnapshot(board, nextPositions, nextEdgeBends, id);
       setLastSyncedAt(Date.now());
       if (filled) scheduleSave({ positions: true, delay: 500 });
       if (keepNewDraft) {
@@ -3016,12 +2897,7 @@ export function useBoardStore() {
           persistLastBoard(null);
           return;
         }
-        const pick = pickInitialBoardId({
-          boards: list,
-          urlId: parseBoardIdFromLocation(typeof window !== 'undefined' ? window.location : null),
-          serverState,
-          localId: readSavedBoardId(),
-        });
+        const pick = pickInitialBoard(list, serverState);
         if (pick.id) await loadBoard(pick.id);
         else setLoadingBoard(false);
       } catch (err) {
@@ -3072,7 +2948,6 @@ export function useBoardStore() {
     selectedEdge,
     selection,
     multiSelection,
-    multiSelectedCount,
     layoutSettling,
     // 协作与同步状态
     connected,
@@ -3126,7 +3001,6 @@ export function useBoardStore() {
     selectAllNodes,
     handlePaneClick,
     handleEscape,
-    notifyEditing,
     startInlineEdit,
     endInlineEdit,
     // 方案操作
@@ -3153,7 +3027,6 @@ export function useBoardStore() {
     openDeleteNodesDialog,
     deleteNodesByIds,
     updateCompareColumns,
-    updateCompareDetails,
     swapCompareColumns,
     addCompareItem,
     updateCompareItem,

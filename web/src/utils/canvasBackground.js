@@ -136,11 +136,6 @@ export function setCanvasBg(next) {
   return { ok: true, mode: next };
 }
 
-// 仅测试用：重置模块内状态
-export function __resetCanvasBgForTest(mode = CANVAS_BG_DEFAULT) {
-  currentBgMode = normalizeCanvasBg(mode);
-}
-
 export function subscribeCanvasBg(listener) {
   ensureStorageListener();
   bgListeners.add(listener);

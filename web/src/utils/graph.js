@@ -1,22 +1,13 @@
 /** 画布图数据工具：节点 ID、坐标兜底、尺寸感知的 dagre 自动排版与位置冲突避让 */
 import dagre from 'dagre';
 import { makeEdgeId, sanitizeNodeId } from './archDsl.js';
-import { NODE_WIDTH_STD, NODE_WIDTH_WIDE, NODE_HEIGHT_EST, estimateNodeSize as estimateSize, nodeSizesMap as sizesMapOf } from './cardTypes.js';
+import { NODE_WIDTH_STD, NODE_HEIGHT_EST, estimateNodeSize, nodeSizesMap } from './cardTypes.js';
 
-/** 与 CSS 里的 --node-width / --node-width-wide / 预估高度保持一致（用于自动排版估算；覆盖 6 种卡片形态） */
+/** 与 CSS 里的 --node-width / 预估高度保持一致（用于自动排版估算；覆盖 6 种卡片形态） */
 export const NODE_W = NODE_WIDTH_STD;
 export const NODE_H = NODE_HEIGHT_EST;
-export const NODE_W_WIDE = NODE_WIDTH_WIDE;
 
-/** 单张卡片的估算尺寸（通用/任务/想法/问题 232，列表/对照 372；高度按 6 种形态内容估算） */
-export function estimateNodeSize(node) {
-  return estimateSize(node);
-}
-
-/** 整组节点的尺寸表：{ [id]: { width, height } } */
-export function nodeSizesMap(nodes) {
-  return sizesMapOf(nodes);
-}
+export { estimateNodeSize, nodeSizesMap };
 
 function sizeOf(sizes, id) {
   const s = sizes && sizes[id];
@@ -162,12 +153,6 @@ export function sameNodeContent(a, b) {
   const bt = b.tags || [];
   if (at.length !== bt.length) return false;
   for (let i = 0; i < at.length; i += 1) if (at[i] !== bt[i]) return false;
-  return true;
-}
-
-export function sameNodeOrder(aNodes, bNodes) {
-  if (!aNodes || !bNodes || aNodes.length !== bNodes.length) return false;
-  for (let i = 0; i < aNodes.length; i += 1) if (aNodes[i].id !== bNodes[i].id) return false;
   return true;
 }
 

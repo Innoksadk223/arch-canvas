@@ -29,34 +29,27 @@ export function sameValueList(a, b) {
   return true;
 }
 
-/** 节点坐标表等价（键集合与 x/y 严格一致，与键顺序无关） */
-export function samePositionMap(a, b) {
+function sameRecordMap(a, b, sameEntry) {
   const left = a || {};
   const right = b || {};
   const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
+  if (leftKeys.length !== Object.keys(right).length) return false;
   for (const key of leftKeys) {
     const p = left[key];
     const q = right[key];
-    if (!q || !p || p.x !== q.x || p.y !== q.y) return false;
+    if (!q || !p || !sameEntry(p, q)) return false;
   }
   return true;
 }
 
+/** 节点坐标表等价（键集合与 x/y 严格一致，与键顺序无关） */
+export function samePositionMap(a, b) {
+  return sameRecordMap(a, b, (p, q) => p.x === q.x && p.y === q.y);
+}
+
 /** 连线弯折表等价（键集合与 dx/dy 严格一致，与键顺序无关） */
 export function sameEdgeBends(a, b) {
-  const left = a || {};
-  const right = b || {};
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    const p = left[key];
-    const q = right[key];
-    if (!q || !p || p.dx !== q.dx || p.dy !== q.dy) return false;
-  }
-  return true;
+  return sameRecordMap(a, b, (p, q) => p.dx === q.dx && p.dy === q.dy);
 }
 
 /**

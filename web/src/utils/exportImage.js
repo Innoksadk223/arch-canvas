@@ -1412,9 +1412,3 @@ export async function exportCanvasImage({ format, fileName, root } = {}) {
     throw new Error(friendlyMessage(err));
   }
 }
-
-/** 供测试或后续扩展读取：只生成 SVG 字符串，不触发下载 */
-export function buildCanvasSvg(root) {
-  const snapshot = collectSnapshot(root);
-  return buildSvg(snapshot);
-}

@@ -185,6 +185,13 @@ export function parseBlocks(input) {
     endList();
     endQuote();
   };
+  const ensureList = (ordered) => {
+    if (!list || list.ordered !== ordered) {
+      list = { type: 'list', ordered, items: [] };
+      blocks.push(list);
+    }
+    return list;
+  };
 
   for (const rawLine of lines) {
     const line = rawLine.replace(/[ \t]+$/g, '');
@@ -223,11 +230,7 @@ export function parseBlocks(input) {
     if (task) {
       endPara();
       endQuote();
-      if (!list || list.ordered) {
-        list = { type: 'list', ordered: false, items: [] };
-        blocks.push(list);
-      }
-      list.items.push({ text: task[2].trim(), task: true, checked: task[1].toLowerCase() === 'x' });
+      ensureList(false).items.push({ text: task[2].trim(), task: true, checked: task[1].toLowerCase() === 'x' });
       continue;
     }
 
@@ -235,12 +238,8 @@ export function parseBlocks(input) {
     if (unordered) {
       endPara();
       endQuote();
-      if (!list || list.ordered) {
-        list = { type: 'list', ordered: false, items: [] };
-        blocks.push(list);
-      }
       const text = unordered[1] ?? unordered[2] ?? unordered[3] ?? '';
-      list.items.push({ text: text.trim(), task: false, checked: false });
+      ensureList(false).items.push({ text: text.trim(), task: false, checked: false });
       continue;
     }
 
@@ -248,11 +247,7 @@ export function parseBlocks(input) {
     if (ordered) {
       endPara();
       endQuote();
-      if (!list || !list.ordered) {
-        list = { type: 'list', ordered: true, items: [] };
-        blocks.push(list);
-      }
-      list.items.push({ text: ordered[2].trim(), task: false, checked: false });
+      ensureList(true).items.push({ text: ordered[2].trim(), task: false, checked: false });
       continue;
     }
 
@@ -318,34 +313,17 @@ function splitIndent(line) {
   return { indent, body: line.slice(indent.length) };
 }
 
-function countStarsAtStart(text) {
+/** 从 from 起沿 step 方向数连续的 *，用于判断选区内外已有的星号包裹层数 */
+function countStars(text, from, step) {
   let n = 0;
-  while (text[n] === '*') n += 1;
-  return n;
-}
-
-function countStarsAtEnd(text) {
-  let n = 0;
-  while (text[text.length - 1 - n] === '*') n += 1;
-  return n;
-}
-
-function countStarsBefore(value, start) {
-  let n = 0;
-  while (start - 1 - n >= 0 && value[start - 1 - n] === '*') n += 1;
-  return n;
-}
-
-function countStarsAfter(value, end) {
-  let n = 0;
-  while (end + n < value.length && value[end + n] === '*') n += 1;
+  for (let i = from; i >= 0 && i < text.length && text[i] === '*'; i += step) n += 1;
   return n;
 }
 
 function getInternalWrappedSelection(selected, marker) {
   if (marker === '*') {
-    const left = countStarsAtStart(selected);
-    const right = countStarsAtEnd(selected);
+    const left = countStars(selected, 0, 1);
+    const right = countStars(selected, selected.length - 1, -1);
     if (left === 0 || right === 0) return null;
     if (selected.length <= left + right) return null; // 全为星号，没有内容
     // 单星号：*斜体* 或 ***加粗+斜体***；**加粗** 的两颗星不算斜体包裹
@@ -365,8 +343,8 @@ function hasOuterMarker(value, start, end, marker) {
   if (marker === '*') {
     if (start < 1 || end >= value.length) return false;
     if (value[start - 1] !== '*' || value[end] !== '*') return false;
-    const left = countStarsBefore(value, start);
-    const right = countStarsAfter(value, end);
+    const left = countStars(value, start - 1, -1);
+    const right = countStars(value, end, 1);
     // 选区外只有一颗星 → *斜体*；三颗星 → **加粗** 内层 *斜体*；两颗星属于加粗，不算斜体
     return (left === 1 && right === 1) || (left >= 3 && right >= 3);
   }

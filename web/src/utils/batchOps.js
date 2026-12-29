@@ -15,6 +15,22 @@ function sameTagList(a, b) {
   return x.length === y.length && x.every((t, i) => t === y[i]);
 }
 
+/** 批量更新选中节点的标签：仅对净变化的节点生成新对象，均无变化时返回原数组引用 */
+function planTagUpdate(nodes, ids, computeTags) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  const idSet = new Set(Array.isArray(ids) ? ids : []);
+  let changed = false;
+  const nextNodes = list.map((n) => {
+    if (!idSet.has(n.id)) return n;
+    const tags = Array.isArray(n.tags) ? n.tags : [];
+    const nextTags = computeTags(tags);
+    if (sameTagList(tags, nextTags)) return n;
+    changed = true;
+    return { ...n, tags: nextTags };
+  });
+  return { nodes: changed ? nextNodes : list, changed };
+}
+
 /**
  * 批量改色（节点级纯函数）
  * @param {Array<object>} nodes 当前全部节点
@@ -28,17 +44,7 @@ export function planBatchNodeColor(nodes, ids, color) {
   if (target && !CARD_COLOR_OPTIONS.some((o) => o.key === target)) {
     return { nodes: list, changed: false };
   }
-  const idSet = new Set(Array.isArray(ids) ? ids : []);
-  let changed = false;
-  const nextNodes = list.map((n) => {
-    if (!idSet.has(n.id)) return n;
-    const tags = Array.isArray(n.tags) ? n.tags : [];
-    const nextTags = setCardColor(tags, target);
-    if (sameTagList(tags, nextTags)) return n;
-    changed = true;
-    return { ...n, tags: nextTags };
-  });
-  return { nodes: changed ? nextNodes : list, changed };
+  return planTagUpdate(list, ids, (tags) => setCardColor(tags, target));
 }
 
 /**
@@ -54,17 +60,7 @@ export function planBatchNodeForm(nodes, ids, form) {
   if (marker && !CARD_FORMS.includes(marker) && marker !== 'horizontal') {
     return { nodes: list, changed: false };
   }
-  const idSet = new Set(Array.isArray(ids) ? ids : []);
-  let changed = false;
-  const nextNodes = list.map((n) => {
-    if (!idSet.has(n.id)) return n;
-    const tags = Array.isArray(n.tags) ? n.tags : [];
-    const nextTags = setFormMarker(tags, marker);
-    if (sameTagList(tags, nextTags)) return n;
-    changed = true;
-    return { ...n, tags: nextTags };
-  });
-  return { nodes: changed ? nextNodes : list, changed };
+  return planTagUpdate(list, ids, (tags) => setFormMarker(tags, marker));
 }
 
 /**

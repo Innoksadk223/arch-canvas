@@ -112,6 +112,13 @@ export function useSse(onEvent) {
       setConnected(value);
     }
 
+    /** 主标签掉线时统一置断开并广播，避免各处重复同样的状态切换 */
+    function markDisconnected() {
+      if (!connectedNow) return;
+      setConn(false);
+      post({ type: 'state', epoch, connected: false });
+    }
+
     function post(msg) {
       if (!channel) return;
       try {
@@ -204,10 +211,7 @@ export function useSse(onEvent) {
       };
       source.onerror = () => {
         if (disposed || gen !== esGen || role !== 'leader') return;
-        if (connectedNow) {
-          setConn(false);
-          post({ type: 'state', epoch, connected: false });
-        }
+        markDisconnected();
         scheduleRecovery();
       };
     }
@@ -220,10 +224,7 @@ export function useSse(onEvent) {
         const ok = await probeHealth();
         if (disposed || role !== 'leader') return;
         if (!ok) {
-          if (connectedNow) {
-            setConn(false);
-            post({ type: 'state', epoch, connected: false });
-          }
+          markDisconnected();
           scheduleRecovery();
         } else if (!connectedNow) {
           openSse();
@@ -355,10 +356,7 @@ export function useSse(onEvent) {
           if (ok) {
             openSse();
           } else {
-            if (connectedNow) {
-              setConn(false);
-              post({ type: 'state', epoch, connected: false });
-            }
+            markDisconnected();
             scheduleRecovery();
           }
           return;
@@ -487,6 +485,17 @@ export function useSse(onEvent) {
 
     boot();
 
+    function closeChannel() {
+      if (!channel) return;
+      try {
+        channel.onmessage = null;
+        channel.close();
+      } catch {
+        /* 忽略关闭异常 */
+      }
+      channel = null;
+    }
+
     /** 永久停止 SSE：关闭长连接、清理所有重连/探活定时器并停止跨标签转播（本地服务已退出时调用） */
     function halt() {
       if (halted) return;
@@ -500,15 +509,7 @@ export function useSse(onEvent) {
       closeSse();
       setConn(false);
       role = 'idle';
-      if (channel) {
-        try {
-          channel.onmessage = null;
-          channel.close();
-        } catch {
-          /* 忽略关闭异常 */
-        }
-        channel = null;
-      }
+      closeChannel();
     }
 
     controlRef.current = {
@@ -537,15 +538,7 @@ export function useSse(onEvent) {
       window.removeEventListener('focus', onVisibilityOrFocus);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
-      if (channel) {
-        try {
-          channel.onmessage = null;
-          channel.close();
-        } catch {
-          /* 忽略关闭异常 */
-        }
-        channel = null;
-      }
+      closeChannel();
       role = 'idle';
       // 让组件卸载时不留悬挂状态
       connectedNow = false;

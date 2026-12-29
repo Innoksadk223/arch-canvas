@@ -149,27 +149,52 @@ function tagsOf(input) {
   return [];
 }
 
+/** 读取首个可识别的隐藏标记（形态/状态/颜色共用扫描规则） */
+function readMarker(tags, isMarker, parse) {
+  const list = tagsOf(tags);
+  let present = false;
+  let value = null;
+  let index = -1;
+  for (let i = 0; i < list.length; i += 1) {
+    const t = list[i];
+    if (!isMarker(t)) continue;
+    present = true;
+    if (index === -1) index = i;
+    if (value === null) {
+      const parsed = parse(t);
+      if (parsed) value = parsed;
+    }
+  }
+  return { present, value, index };
+}
+
+/** 写回唯一隐藏标记：移除全部同类标记后按原位置插入；canonical 为 null 仅移除，false 原样返回 */
+function replaceSingleMarker(tags, isMarker, canonical) {
+  const list = tagsOf(tags).map((t) => String(t ?? ''));
+  if (canonical === false) return list;
+  const out = [];
+  let insertAt = -1;
+  for (const t of list) {
+    if (isMarker(t)) {
+      if (insertAt === -1) insertAt = out.length;
+      continue;
+    }
+    out.push(t);
+  }
+  if (!canonical) return out;
+  if (insertAt === -1 || insertAt > out.length) insertAt = out.length;
+  out.splice(insertAt, 0, canonical);
+  return out;
+}
+
 /**
  * 读取标签里的形态标记。
  * 返回 { present, marker, index }：present 表示存在任意形态标记（含未知值/重复），
  * marker 取第一个可识别的标记；未知或没有时为 null。
  */
 export function readFormMarker(tags) {
-  const list = tagsOf(tags);
-  let present = false;
-  let marker = null;
-  let index = -1;
-  for (let i = 0; i < list.length; i += 1) {
-    const t = list[i];
-    if (!isFormTag(t)) continue;
-    present = true;
-    if (index === -1) index = i;
-    if (!marker) {
-      const parsed = parseFormTag(t);
-      if (parsed) marker = parsed;
-    }
-  }
-  return { present, marker, index };
+  const info = readMarker(tags, isFormTag, parseFormTag);
+  return { present: info.present, marker: info.value, index: info.index };
 }
 
 /**
@@ -179,22 +204,10 @@ export function readFormMarker(tags) {
  * 普通标签、颜色标记与状态标记顺序不变；原标记位置被替换（没有标记时追加在末尾）。
  */
 export function setFormMarker(tags, marker) {
-  const list = tagsOf(tags).map((t) => String(t ?? ''));
-  const out = [];
-  let insertAt = -1;
-  for (const t of list) {
-    if (isFormTag(t)) {
-      if (insertAt === -1) insertAt = out.length;
-      continue;
-    }
-    out.push(t);
+  if (marker === null || marker === undefined || marker === '' || marker === 'auto') {
+    return replaceSingleMarker(tags, isFormTag, null);
   }
-  if (marker === null || marker === undefined || marker === '' || marker === 'auto') return out;
-  const canonical = FORM_MARKER_TAGS[marker];
-  if (!canonical) return list;
-  if (insertAt === -1 || insertAt > out.length) insertAt = out.length;
-  out.splice(insertAt, 0, canonical);
-  return out;
+  return replaceSingleMarker(tags, isFormTag, FORM_MARKER_TAGS[marker] || false);
 }
 
 // ---------------------------------------------------------------------------
@@ -215,21 +228,8 @@ export function parseStatusTag(tag) {
 
 /** 读取状态标记：{ present, value, done, index }；值取第一个可识别的非空值 */
 export function readStatusMarker(tags) {
-  const list = tagsOf(tags);
-  let present = false;
-  let value = null;
-  let index = -1;
-  for (let i = 0; i < list.length; i += 1) {
-    const t = list[i];
-    if (!isStatusTag(t)) continue;
-    present = true;
-    if (index === -1) index = i;
-    if (value === null) {
-      const parsed = parseStatusTag(t);
-      if (parsed) value = parsed;
-    }
-  }
-  return { present, value, done: value === '完成', index };
+  const info = readMarker(tags, isStatusTag, parseStatusTag);
+  return { present: info.present, value: info.value, done: info.value === '完成', index: info.index };
 }
 
 /** 任务是否已完成：tags 中存在 #状态:完成（兼容全角冒号）即已完成 */
@@ -242,21 +242,7 @@ export function readTaskDone(tags) {
  * 普通标签、形态标记与颜色标记顺序不变；原状态标记位置被替换，没有时追加末尾。
  */
 export function setTaskDone(tags, done) {
-  const list = tagsOf(tags).map((t) => String(t ?? ''));
-  const out = [];
-  let insertAt = -1;
-  for (const t of list) {
-    if (isStatusTag(t)) {
-      if (insertAt === -1) insertAt = out.length;
-      continue;
-    }
-    out.push(t);
-  }
-  if (done) {
-    if (insertAt === -1 || insertAt > out.length) insertAt = out.length;
-    out.splice(insertAt, 0, '状态:完成');
-  }
-  return out;
+  return replaceSingleMarker(tags, isStatusTag, done ? '状态:完成' : null);
 }
 
 // ---------------------------------------------------------------------------
@@ -286,21 +272,8 @@ export function cardColorLabel(key) {
  * key 取第一个可识别的颜色；未知或没有时为 null。
  */
 export function readCardColor(tags) {
-  const list = tagsOf(tags);
-  let present = false;
-  let key = null;
-  let index = -1;
-  for (let i = 0; i < list.length; i += 1) {
-    const t = list[i];
-    if (!isColorTag(t)) continue;
-    present = true;
-    if (index === -1) index = i;
-    if (!key) {
-      const parsed = parseColorTag(t);
-      if (parsed) key = parsed;
-    }
-  }
-  return { present, key, label: cardColorLabel(key), index };
+  const info = readMarker(tags, isColorTag, parseColorTag);
+  return { present: info.present, key: info.value, label: cardColorLabel(info.value), index: info.index };
 }
 
 /**
@@ -309,23 +282,8 @@ export function readCardColor(tags) {
  * 普通标签与形态/状态标记顺序不变；原标记位置被替换（没有标记时追加末尾），写回统一半角冒号。
  */
 export function setCardColor(tags, color) {
-  const list = tagsOf(tags).map((t) => String(t ?? ''));
   const label = color && color !== 'auto' ? cardColorLabel(color) : '';
-  const canonical = label ? `颜色:${label}` : null;
-  const out = [];
-  let insertAt = -1;
-  for (const t of list) {
-    if (isColorTag(t)) {
-      if (insertAt === -1) insertAt = out.length;
-      continue;
-    }
-    out.push(t);
-  }
-  if (canonical) {
-    if (insertAt === -1 || insertAt > out.length) insertAt = out.length;
-    out.splice(insertAt, 0, canonical);
-  }
-  return out;
+  return replaceSingleMarker(tags, isColorTag, label ? `颜色:${label}` : null);
 }
 
 /** 过滤掉形态标记、颜色标记与状态标记，只保留普通标签（保持原顺序与重复项） */
@@ -574,12 +532,7 @@ export function updateCompareItem(input, side, index, text) {
 
 /** 删除指定栏第 index 条；越界时原样规范化返回 { detail, details } */
 export function removeCompareItem(input, side, index) {
-  const cols = columnsOf(input);
-  const key = normalizeCompareSide(side);
-  const arr = cols[key].slice();
-  if (Number.isInteger(index) && index >= 0 && index < arr.length) arr.splice(index, 1);
-  cols[key] = arr;
-  return formatCompareDetails(cols);
+  return updateCompareItem(input, side, index, '');
 }
 
 /** 设置两栏栏头（各 ≤12 字；空值回退默认）；返回 { detail, details } */
