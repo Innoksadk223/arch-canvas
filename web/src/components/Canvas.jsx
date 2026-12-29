@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
   Background,
@@ -97,6 +97,35 @@ function edgeAriaLabel(e) {
   return `连线 ${e?.source || ''} 到 ${e?.target || ''}（${dir}）${label ? `，关系：${label}` : ''}`;
 }
 
+const CONNECTION_LINE_STYLE = { stroke: 'var(--edge-active)', strokeWidth: 2 };
+
+function samePillMeta(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.cleanLabel === b.cleanLabel &&
+    a.selected === b.selected &&
+    a.editing === b.editing &&
+    a.groupCount === b.groupCount &&
+    a.suppress === b.suppress &&
+    a.showPill === b.showPill &&
+    a.pillKey === b.pillKey &&
+    a.editKey === b.editKey
+  );
+}
+
+function samePlacement(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.shifted === b.shifted && a.leaderDist === b.leaderDist;
+}
+
+function sameBend(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.dx === b.dx && a.dy === b.dy;
+}
+
 /**
  * 无限画布容器：React Flow 承载自定义卡片与连线，并处理视图定位、留白与空态覆盖层。
  * 所有业务状态都从 store（useBoardStore）传入，避免画布与状态层耦合。
@@ -157,6 +186,8 @@ export default function Canvas({ store }) {
   const multiSelectionRef = useRef([]);
   const liveMulti = Array.isArray(multiSelection) ? multiSelection : [];
   multiSelectionRef.current = liveMulti;
+  const selectedNodeId = selection?.type === 'node' ? selection.id : null;
+  const selectedEdgeId = selection?.type === 'edge' ? selection.id : null;
   const multiSet = useMemo(() => new Set(liveMulti), [liveMulti]);
   const previewSet = useMemo(() => new Set(marqueePreviewIds), [marqueePreviewIds]);
   const [openMenuNodeId, setOpenMenuNodeId] = useState(null);
@@ -278,7 +309,7 @@ export default function Canvas({ store }) {
       },
       getSafeRect: (opts = {}) => measureSafeRect(Boolean(opts?.drawerWillOpen)),
     });
-  });
+  }, [rf]);
 
   // 稳定回调：节点/连线 data 里的回调永远引用这个对象，避免每次渲染重建卡片数据
   const handlersRef = useRef(null);
@@ -354,7 +385,7 @@ export default function Canvas({ store }) {
       const rawPos = positions[n.id] || { x: 0, y: 0 };
       const posX = Math.round(rawPos.x * 100) / 100;
       const posY = Math.round(rawPos.y * 100) / 100;
-      const isSelected = selection?.type === 'node' && selection.id === n.id;
+      const isSelected = selectedNodeId === n.id;
       const isMultiSelected = multiSet.has(n.id) || previewSet.has(n.id);
       const isSynced = highlightIds.has(n.id);
       const isMenuOpen = openMenuNodeId === n.id && !isMultiSelected;
@@ -433,7 +464,7 @@ export default function Canvas({ store }) {
       return nextNode;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.nodes, positions, layoutDir, selection, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId]);
+  }, [doc.nodes, positions, layoutDir, selectedNodeId, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId]);
 
   // 关系标签全局自动避让：所有可见胶囊（含汇合组共用胶囊 / 编辑态输入框）在同一轮确定性求解中落位，
   // 两两不重叠；节点拖动、连线弯折、增删边、改标签、实测尺寸变化都会触发重排。
@@ -451,59 +482,102 @@ export default function Canvas({ store }) {
       nodeSizes,
       layoutDir,
       edgeBends,
-      selection,
+      selection: selectedEdgeId ? { type: 'edge', id: selectedEdgeId } : null,
       editingEdgeId,
       pillSizes,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.nodes, doc.edges, positions, layoutDir, edgeBends, selection, editingEdgeId, pillSizes, dimsVersion]);
+  }, [doc.nodes, doc.edges, positions, layoutDir, edgeBends, selectedEdgeId, editingEdgeId, pillSizes, dimsVersion]);
 
-  const rfEdges = useMemo(
-    () =>
-      doc.edges.map((e) => {
-        const meta = labelLayout.meta.get(e.id) || null;
-        const placement = meta
-          ? labelLayout.placements.get(meta.editing ? meta.editKey : meta.pillKey) || null
-          : null;
-        return {
-          id: e.id,
-          type: 'arch',
-          source: e.source,
-          target: e.target,
-          sourceHandle: 'out',
-          targetHandle: 'in',
-          data: {
-            label: e.label || '',
-            direction: e.direction === 'both' || e.direction === 'none' ? e.direction : 'forward',
-            isSelected: selection?.type === 'edge' && selection.id === e.id,
-            isEditing: editingEdgeId === e.id,
-            onStartEdit: handlers.onStartEditEdge,
-            onCommitLabel: handlers.onCommitLabel,
-            onCancelEdit: handlers.onCancelEditEdge,
-            bend: (edgeBends && edgeBends[e.id]) || null,
-            pillMeta: meta,
-            placement,
-            isPanMode,
-            onBendStart: handlers.onBendStart,
-            onBendPreview: handlers.onBendPreview,
-            onBendEnd: handlers.onBendEnd,
-            onBendCancel: handlers.onBendCancel,
-            onResetBend: handlers.onResetBend,
-            onPillSize: handlers.onPillSize,
-          },
-          selectable: false,
-          focusable: true,
-          ariaLabel: edgeAriaLabel(e),
-          ariaRole: 'button',
-          domAttributes: {
-            'aria-roledescription': '连线',
-            'aria-keyshortcuts': 'Enter Space Delete',
-          },
-        };
-      }),
+  const rfEdgeCacheRef = useRef(new Map());
+  const rfEdgesPrevRef = useRef(null);
+
+  const rfEdges = useMemo(() => {
+    const cache = rfEdgeCacheRef.current;
+    const nextIds = new Set();
+    for (const e of doc.edges) nextIds.add(e.id);
+    for (const id of [...cache.keys()]) {
+      if (!nextIds.has(id)) cache.delete(id);
+    }
+    const nextEdges = doc.edges.map((e) => {
+      const meta = labelLayout.meta.get(e.id) || null;
+      const placement = meta
+        ? labelLayout.placements.get(meta.editing ? meta.editKey : meta.pillKey) || null
+        : null;
+      const label = e.label || '';
+      const direction = e.direction === 'both' || e.direction === 'none' ? e.direction : 'forward';
+      const isSelected = selectedEdgeId === e.id;
+      const isEditing = editingEdgeId === e.id;
+      const bend = (edgeBends && edgeBends[e.id]) || null;
+      const cached = cache.get(e.id);
+      if (
+        cached &&
+        cached.source === e.source &&
+        cached.target === e.target &&
+        cached.data.label === label &&
+        cached.data.direction === direction &&
+        cached.data.isSelected === isSelected &&
+        cached.data.isEditing === isEditing &&
+        sameBend(cached.data.bend, bend) &&
+        samePillMeta(cached.data.pillMeta, meta) &&
+        samePlacement(cached.data.placement, placement) &&
+        cached.data.isPanMode === isPanMode
+      ) {
+        return cached;
+      }
+      const nextEdge = {
+        id: e.id,
+        type: 'arch',
+        source: e.source,
+        target: e.target,
+        sourceHandle: 'out',
+        targetHandle: 'in',
+        data: {
+          label,
+          direction,
+          isSelected,
+          isEditing,
+          onStartEdit: handlers.onStartEditEdge,
+          onCommitLabel: handlers.onCommitLabel,
+          onCancelEdit: handlers.onCancelEditEdge,
+          bend,
+          pillMeta: meta,
+          placement,
+          isPanMode,
+          onBendStart: handlers.onBendStart,
+          onBendPreview: handlers.onBendPreview,
+          onBendEnd: handlers.onBendEnd,
+          onBendCancel: handlers.onBendCancel,
+          onResetBend: handlers.onResetBend,
+          onPillSize: handlers.onPillSize,
+        },
+        selectable: false,
+        focusable: true,
+        ariaLabel: edgeAriaLabel(e),
+        ariaRole: 'button',
+        domAttributes: {
+          'aria-roledescription': '连线',
+          'aria-keyshortcuts': 'Enter Space Delete',
+        },
+      };
+      cache.set(e.id, nextEdge);
+      return nextEdge;
+    });
+    const prev = rfEdgesPrevRef.current;
+    let changed = !prev || prev.length !== nextEdges.length;
+    if (!changed) {
+      for (let i = 0; i < nextEdges.length; i += 1) {
+        if (prev[i] !== nextEdges[i]) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    const out = changed ? nextEdges : prev;
+    rfEdgesPrevRef.current = out;
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc.edges, selection, editingEdgeId, labelLayout, edgeBends, isPanMode],
-  );
+  }, [doc.edges, selectedEdgeId, editingEdgeId, labelLayout, edgeBends, isPanMode]);
 
   // 切方案/载入时应用视图：优先恢复保存的视口；没有视口时自动适应画面
   useEffect(() => {
@@ -612,7 +686,7 @@ export default function Canvas({ store }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutDir]);
 
-  function handleNodesChange(changes) {
+  const handleNodesChange = useCallback((changes) => {
     const positionChanges = [];
     const multiChanges = [];
     for (const c of changes || []) {
@@ -647,19 +721,20 @@ export default function Canvas({ store }) {
         storeRef.current.notifyNodeMeasured?.(c.id, dims);
       }
     }
-    if (multiChanges.length) store.applyPositionChanges(multiChanges);
-    else if (positionChanges.length) store.applyPositionChanges(positionChanges);
-  }
+    if (multiChanges.length) storeRef.current.applyPositionChanges(multiChanges);
+    else if (positionChanges.length) storeRef.current.applyPositionChanges(positionChanges);
+  }, []);
 
-  function handleConnect(connection) {
-    store.connectNodes(connection);
-  }
+  const handleConnect = useCallback((connection) => {
+    storeRef.current.connectNodes(connection);
+  }, []);
 
-  function isValidConnection(connection) {
+  const isValidConnection = useCallback((connection) => {
     if (!connection || !connection.source || !connection.target) return false;
     if (connection.source === connection.target) return false;
-    return !doc.edges.some((e) => e.source === connection.source && e.target === connection.target);
-  }
+    const edges = storeRef.current.doc?.edges || [];
+    return !edges.some((e) => e.source === connection.source && e.target === connection.target);
+  }, []);
 
   // 鼠标/触控点击画布对象后主动移出节点/连线容器的焦点，保留「选中后按 Tab 新增下游」的既有操作；
   // 键盘 Tab 聚焦不会触发 click（detail === 0），焦点留在卡片或连线上用于键盘导航与 Enter/空格选中。
@@ -905,8 +980,8 @@ export default function Canvas({ store }) {
     if (pan.last) storeRef.current.recordViewport(pan.last);
   }, [isPanMode]);
 
-  function handleNodeClick(event, node) {
-    if (isPanMode) return;
+  const handleNodeClick = useCallback((event, node) => {
+    if (isPanModeRef.current) return;
     setOpenMenuNodeId(null);
     if (isEditableTarget(event.target)) return;
     blurCanvasPointerFocus(event);
@@ -924,9 +999,9 @@ export default function Canvas({ store }) {
       return;
     }
     current.selectNode(node.id, { open: true });
-  }
+  }, []);
 
-  function handleNodeDragStart(_event, node) {
+  const handleNodeDragStart = useCallback((_event, node) => {
     setOpenMenuNodeId(null);
     if (isPanModeRef.current) return;
     const current = storeRef.current;
@@ -947,25 +1022,25 @@ export default function Canvas({ store }) {
       }
     }
     current.handleNodeDragStart();
-  }
+  }, []);
 
-  function handleNodeDragStop() {
+  const handleNodeDragStop = useCallback(() => {
     multiDragRef.current = null;
     storeRef.current.handleNodeDragStop();
-  }
+  }, []);
 
-  function handleEdgeClick(event, edge) {
+  const handleEdgeClick = useCallback((event, edge) => {
     event.stopPropagation?.();
-    if (isPanMode) return;
+    if (isPanModeRef.current) return;
     clearHoveredEdgeId();
     setOpenMenuNodeId(null);
     blurCanvasPointerFocus(event);
-    store.startEdgeEdit(edge.id);
-  }
+    storeRef.current.startEdgeEdit(edge.id);
+  }, []);
 
   // 双击连线：仅当该连线有手动弯折时复位走线，并收起双击前两次单击顺带打开的编辑浮层；
   // 未弯折的连线双击不做特殊处理（沿用既有点击编辑行为）。
-  function handleEdgeDoubleClick(event, edge) {
+  const handleEdgeDoubleClick = useCallback((event, edge) => {
     if (isPanModeRef.current) return;
     const id = edge?.id;
     if (!id) return;
@@ -974,21 +1049,21 @@ export default function Canvas({ store }) {
     event?.stopPropagation?.();
     storeRef.current.stopEdgeEdit();
     storeRef.current.resetEdgeBend(id);
-  }
+  }, []);
 
   // 连线 ↔ 关系标签双向悬停联动：连线这一侧交给 React Flow 的边悬停回调，
   // 写进共享 store；标签那一侧由 ArchEdge 自己写同一个 store（见 utils/edgeHover.js）。
-  function handleEdgeMouseEnter(_event, edge) {
+  const handleEdgeMouseEnter = useCallback((_event, edge) => {
     if (isPanningRef.current) return;
     setHoveredEdgeId(edge?.id ?? null);
-  }
+  }, []);
 
-  function handleEdgeMouseLeave(_event, edge) {
+  const handleEdgeMouseLeave = useCallback((_event, edge) => {
     clearHoveredEdgeId(edge?.id);
-  }
+  }, []);
 
-  function handlePaneClick() {
-    if (isPanMode) return;
+  const handlePaneClick = useCallback(() => {
+    if (isPanModeRef.current) return;
     setOpenMenuNodeId(null);
     const current = storeRef.current;
     // 窄屏：抽屉开着时点空白只收起抽屉，保留选中态与快捷条；抽屉已收起时沿用取消选中
@@ -997,7 +1072,15 @@ export default function Canvas({ store }) {
       return;
     }
     current.handlePaneClick();
-  }
+  }, []);
+
+  const handleMove = useCallback(() => {
+    setOpenMenuNodeId((prev) => (prev ? null : prev));
+  }, []);
+
+  const handleMoveEnd = useCallback((_event, viewport) => {
+    storeRef.current.recordViewport(viewport);
+  }, []);
 
   const showLoadError = listLoaded && Boolean(loadError) && !loadingBoard;
   const showErrorCard = showLoadError && !doc.id;
@@ -1035,15 +1118,15 @@ export default function Canvas({ store }) {
         onEdgeMouseEnter={handleEdgeMouseEnter}
         onEdgeMouseLeave={handleEdgeMouseLeave}
         onPaneClick={handlePaneClick}
-        onMove={() => setOpenMenuNodeId((prev) => (prev ? null : prev))}
+        onMove={handleMove}
         onNodeDragStart={handleNodeDragStart}
         onNodeDragStop={handleNodeDragStop}
-        onMoveEnd={(_event, viewport) => store.recordViewport(viewport)}
+        onMoveEnd={handleMoveEnd}
         nodesDraggable={!isPanMode}
         nodesConnectable={!isPanMode}
         panOnDrag={resolvedMode === 'select'}
         panActivationKeyCode={null}
-        connectionLineStyle={{ stroke: 'var(--edge-active)', strokeWidth: 2 }}
+        connectionLineStyle={CONNECTION_LINE_STYLE}
         ariaLabelConfig={ARIA_LABEL_CONFIG}
         className={`arch-flow${isPanMode ? ' is-pan-mode' : ''}${isPanning ? ' is-panning' : ''}`.trim()}
       >
