@@ -512,6 +512,7 @@ export default function Canvas({ store }) {
         setOpenMenuNodeId((prev) => (open ? nodeId : prev === nodeId ? null : prev));
       },
       onSetNodeForm: (nodeId, form) => storeRef.current.setNodeForm(nodeId, form),
+      onSetNodeColumns: (id, count) => storeRef.current.setNodeColumns(id, count),
       onSetNodeColor: (nodeId, color) => storeRef.current.setNodeColor(nodeId, color),
       // 窄屏「更多」菜单顶部「打开属性面板…」：关闭菜单并打开所选卡片的属性抽屉（inspect 页）
       onOpenInspector: (id) => {
@@ -671,6 +672,7 @@ export default function Canvas({ store }) {
           onEndEdit: handlers.onEndEdit,
           onSetNodeForm: handlers.onSetNodeForm,
           onSetNodeColor: handlers.onSetNodeColor,
+          onSetNodeColumns: handlers.onSetNodeColumns,
           onEditCompareHeaders: handlers.onEditCompareHeaders,
           onRequestDeleteNode: handlers.onRequestDeleteNode,
           onQuickSerial: handlers.onQuickSerial,
@@ -737,6 +739,7 @@ export default function Canvas({ store }) {
       editingEdgeId,
       pillSizes,
       portFanout: portOffsets,
+      protectCards: doc.nodes.some((node) => node.details?.length >= 2),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.nodes, doc.edges, positions, layoutDir, edgeBends, selectedEdgeId, editingEdgeId, pillSizes, dimsVersion, portOffsets]);

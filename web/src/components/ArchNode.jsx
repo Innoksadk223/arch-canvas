@@ -3,6 +3,7 @@ import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { isImeComposing } from '../utils/dom.js';
 import { normalizeDetailText } from '../utils/archDsl.js';
 import { resolveCard } from '../utils/cardTypes.js';
+import { COLUMN_GAP, detailLayout } from '../utils/detailLayout.js';
 import {
   getSelectionFormatState,
   toggleInlineFormat,
@@ -134,6 +135,7 @@ export default function ArchNode({ id, data }) {
     onMenuOpenChange,
     onCommitField,
     onSetNodeForm,
+    onSetNodeColumns,
     onSetNodeColor,
     onEditCompareHeaders,
     onRequestDeleteNode,
@@ -244,10 +246,23 @@ export default function ArchNode({ id, data }) {
     displayLayout = 'vertical';
   }
 
+  // 以单栏自然高度排版，offsetHeight 不含画布缩放。输入时锁定已有分组，避免移动输入框丢失选区。
+  const cardRef = useRef(null);
+  const [measured, setMeasured] = useState(null);
+  const columns = info.canSplit && info.columnChoice !== 1 && (editing || measured?.info === info) ? measured : null;
+  const columnCount = columns?.starts.length ?? 1;
+  useLayoutEffect(() => {
+    if (editing || !info.canSplit || info.columnChoice === 1 || measured?.info === info) return;
+    const card = cardRef.current;
+    const rows = Array.from(card.querySelectorAll('.node-point'), (el, i) => el.offsetHeight + (i ? 0 : 1));
+    const plan = detailLayout(rows, card.offsetWidth, card.offsetHeight, info.columnChoice);
+    setMeasured({ info, ...plan });
+  }, [info, editing, measured]);
+
   // 排版方向 / 形态 / 排列 / 内容行 / 勾选态变化时，通知 React Flow 重新测量连接点与卡片外框
   useEffect(() => {
     updateNodeInternals(id);
-  }, [id, layoutDir, form, displayLayout, pointRows, compareRows, info.taskDone, info.color, visibleTags, updateNodeInternals]);
+  }, [id, layoutDir, form, displayLayout, columnCount, pointRows, compareRows, info.taskDone, info.color, visibleTags, updateNodeInternals]);
 
   // 卸载保护：若编辑中卡片被移除（切方案/外部同步），把编辑态计数还回去
   useEffect(
@@ -1041,7 +1056,15 @@ export default function ArchNode({ id, data }) {
     const horizontal = form === 'points' && displayLayout === 'horizontal';
     return (
       <>
-        {hasRows && (
+        {columnCount > 1 ? (
+          <div className="node-points is-vertical detail-columns" style={{ '--detail-gap': COLUMN_GAP + 'px' }}>
+            {columns.starts.map((start, i) => (
+              <ol key={i} start={start + 1} className="detail-column">
+                {pointRows.slice(start, columns.starts[i + 1]).map(renderPointRow)}
+              </ol>
+            ))}
+          </div>
+        ) : hasRows && (
           <ol className={`node-points ${horizontal ? 'is-horizontal' : 'is-vertical'}`}>
             {pointRows.map((row) => renderPointRow(row))}
           </ol>
@@ -1212,6 +1235,9 @@ export default function ArchNode({ id, data }) {
 
   return (
     <article
+      ref={cardRef}
+      style={columnCount > 1 ? { width: columns.width } : undefined}
+      data-columns={columnCount}
       className={[
         'node-card',
         `node-card--${form}`,
@@ -1389,7 +1415,7 @@ export default function ArchNode({ id, data }) {
           ref={moreBtnRef}
           type="button"
           className={`quick-chip quick-chip-more nodrag nopan ${isMenuOpen ? 'is-open' : ''}`.trim()}
-          title="更多卡片操作：形态、颜色、对照卡与删除"
+          title="更多卡片操作：形态、细节排版、颜色、对照卡与删除"
           aria-haspopup="dialog"
           aria-expanded={Boolean(isMenuOpen)}
           disabled={isPanMode || isMultiSelected}
@@ -1419,6 +1445,8 @@ export default function ArchNode({ id, data }) {
         onClose={() => onMenuOpenChange?.(id, false)}
         onSetForm={onSetNodeForm}
         onSetColor={onSetNodeColor}
+        columnCount={columnCount}
+        onSetColumns={onSetNodeColumns}
         onSwapCompare={onSwapCompareColumns}
         onEditCompareHeaders={onEditCompareHeaders}
         onOpenInspector={onOpenInspector}

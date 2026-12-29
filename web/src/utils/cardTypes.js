@@ -26,6 +26,7 @@
 
 import { normalizeDetailText } from '../../../shared/dsl.mjs';
 import { parseBlocks, parseInline } from './cardMarkdown.js';
+import { COLUMN_LABELS, detailLayout } from './detailLayout.js';
 
 export const NODE_WIDTH_STD = 232;
 export const NODE_WIDTH_WIDE = 372;
@@ -287,9 +288,23 @@ export function setCardColor(tags, color) {
   return replaceSingleMarker(tags, isColorTag, label ? `颜色:${label}` : null);
 }
 
-/** 过滤掉形态标记、颜色标记与状态标记，只保留普通标签（保持原顺序与重复项） */
+function columnValue(tag) {
+  const label = /^细节分栏[:：](单栏|双栏|三栏)$/.exec(cleanTag(tag))?.[1];
+  return COLUMN_LABELS.indexOf(label);
+}
+
+export function isColumnTag(tag) {
+  return columnValue(tag) > 0;
+}
+
+export function setDetailColumns(tags, count) {
+  if (!COLUMN_LABELS[count]) return tags;
+  return replaceSingleMarker(tags, isColumnTag, count ? '细节分栏:' + COLUMN_LABELS[count] : null);
+}
+
+/** 只保留普通标签（保持原顺序与重复项） */
 export function visibleTags(input) {
-  return tagsOf(input).filter((t) => !isFormTag(t) && !isColorTag(t) && !isStatusTag(t));
+  return tagsOf(input).filter((t) => !isFormTag(t) && !isColorTag(t) && !isStatusTag(t) && !isColumnTag(t));
 }
 
 /** visibleTags 的别名：剥离形态/颜色/状态隐藏标记 */
@@ -669,6 +684,8 @@ export function resolveCard(node) {
     width: form === 'points' || form === 'compare' ? NODE_WIDTH_WIDE : NODE_WIDTH_STD,
     points,
     detail: detailRaw,
+    columnChoice: Math.max(0, columnValue(tags.find(isColumnTag))),
+    canSplit: form !== 'compare' && layout !== 'horizontal' && points.length >= 2,
     visibleTags: visibleTags(tags),
     color: colorInfo.key,
     colorLabel: colorInfo.label,
@@ -791,14 +808,9 @@ function estimateRichTextHeight(text, widthPx, fontSize, lineHeight) {
 }
 
 /** 纵列条目高度：容器 margin-top 4 + border 1 + 每行内边距 15px + 14px/1.55 文本 + 行间 1px */
-function verticalPointsHeight(points, innerW) {
+function verticalPointHeights(points, innerW) {
   const textW = Math.max(40, innerW - 15 - 9 - 18);
-  let rows = 0;
-  for (const p of points) {
-    rows += 17 + estimateRichTextHeight(p, textW, 14, 1.55);
-  }
-  rows += Math.max(0, points.length - 1) * 1;
-  return 4 + 1 + rows;
+  return points.map((p) => 18 + estimateRichTextHeight(p, textW, 14, 1.55));
 }
 
 /** 横排条目高度：2–3 条短条目等宽分栏，编号在上、文字在下（14px/1.55） */
@@ -856,8 +868,16 @@ const SIZE_SAFETY = 9;
 export function estimateNodeSize(node) {
   const safe = node && typeof node === 'object' ? node : {};
   const info = resolveCard(safe);
+  const innerW = info.width - CARD_PAD_X * 2 - CARD_BORDER;
+  const rows = info.layout === 'horizontal' ? [] : verticalPointHeights(info.points, innerW);
+  const single = estimateSingleCard(safe, info, innerW, rows);
+  if (!info.canSplit || info.columnChoice === 1) return single;
+  const { width, height } = detailLayout(rows, single.width, single.height, info.columnChoice);
+  return { ...single, width, height: Math.ceil(height) };
+}
+
+function estimateSingleCard(safe, info, innerW, rows) {
   const { form, width } = info;
-  const innerW = width - CARD_PAD_X * 2 - CARD_BORDER;
   const tagsH = tagsEstimateHeight(info.visibleTags, innerW);
   const title = String(safe.title ?? '').trim() || '未命名节点';
   const points = info.points;
@@ -867,7 +887,7 @@ export function estimateNodeSize(node) {
     pointsH =
       form === 'points' && info.layout === 'horizontal'
         ? horizontalPointsHeight(points, innerW)
-        : verticalPointsHeight(points, innerW);
+        : rows.reduce((a, b) => a + b, 4);
   }
 
   if (form === 'general') {

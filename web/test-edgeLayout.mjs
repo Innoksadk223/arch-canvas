@@ -237,6 +237,21 @@ test('锚点在节点卡片正中时优先让开节点（软约束），且不�
   assert.ok(p.leaderDist > 0 && p.leaderDist < 200);
 });
 
+test('细节排版：关系与编辑框锚点落在大卡中心时移到卡外，保留原模式输出', () => {
+  for (const [w, h] of [[232, 774], [454, 449], [676, 347], [1040, 1100]]) {
+    const obstacles = { rects: [{ x1: 0, y1: 0, x2: w, y2: h }], ports: [] };
+    const items = [73, 186].map((width, key) => ({ key, width, height: 34, anchorX: w / 2, anchorY: h / 2 }));
+    const layout = computeLabelPlacements({ items, obstacles, protectCards: true });
+    for (const { key, width } of items) {
+      const { x, y } = layout.get(key);
+      assert.ok(x + width / 2 <= 0 || x - width / 2 >= w || y + 17 <= 0 || y - 17 >= h);
+    }
+    const original = computeLabelPlacements({ items, obstacles });
+    assert.equal(original.get(0).x, w / 2);
+    assert.equal(original.get(0).y, h / 2);
+  }
+});
+
 test('大量随机拥挤标签压力测试：0 重叠', () => {
   let seed = 123456789;
   const rand = () => {

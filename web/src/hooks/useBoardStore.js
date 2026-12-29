@@ -66,6 +66,8 @@ import {
 import {
   isFormTag,
   isColorTag,
+  isColumnTag,
+  setDetailColumns,
   setFormMarker,
   setCardColor,
   validateTagInput,
@@ -1969,6 +1971,10 @@ export function useBoardStore() {
       pushToast('info', '卡片形态请在右侧「卡片形态」中切换，不要作为标签添加', 2800);
       return false;
     }
+    if (isColumnTag(tag)) {
+      pushToast('info', '请在卡片「更多 → 细节排版」中选择栏数', 2800);
+      return false;
+    }
     if (isColorTag(tag)) {
       pushToast('info', '卡片颜色请在右侧「卡片颜色」中切换，不要作为标签添加', 2800);
       return false;
@@ -3333,6 +3339,7 @@ export function useBoardStore() {
     // 文档操作
     updateNodeField,
     setNodeForm,
+    setNodeColumns: (id, count) => updateNodeTags(id, (tags) => setDetailColumns(tags, count)),
     setNodeColor,
     openCompareTitleEditor,
     openDeleteNodeDialog,

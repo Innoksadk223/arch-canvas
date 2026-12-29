@@ -26,6 +26,7 @@ import {
   parseColorTag,
   readCardColor,
   setCardColor,
+  setDetailColumns,
   cardColorLabel,
   isStatusTag,
   parseStatusTag,
@@ -53,6 +54,7 @@ import {
   removeCompareItem,
   setCompareTitles,
 } from './src/utils/cardTypes.js';
+import { detailLayout } from './src/utils/detailLayout.js';
 import { parseArchMd, serializeArchMd } from '../shared/dsl.mjs';
 
 let passed = 0;
@@ -757,6 +759,56 @@ test('想法卡高度按 CSS 口径 ≥72 + 标题行高 + 要点 + 标签（不
   assert.ok(Array.from(twelve).length >= 12);
   const twoLines = estimateNodeSize(node({ title: twelve }));
   assert.ok(twoLines.height >= Math.ceil(72 + 2 * 17.5 * 1.46));
+});
+
+test('按高度连续分栏：校样、边界、超长单条和超长列表', () => {
+  const rows = [59, 59, 103, 103, 124, 103, 103];
+  assert.deepEqual(detailLayout(rows, 232, 774), { starts: [0, 4], width: 454, height: 450 });
+  assert.deepEqual(detailLayout(rows, 232, 774, 3).starts, [0, 3, 5]);
+  assert.equal(detailLayout(rows, 232, 774, 1).width, 232);
+  assert.equal(detailLayout([170, 170], 232, 464).width, 232);
+  assert.equal(detailLayout([170, 170], 232, 465).width, 454);
+  assert.equal(detailLayout([650, 28], 232, 770).width, 232);
+  assert.equal(detailLayout([50], 232, 140, 3).width, 232);
+  assert.equal(detailLayout([50, 65], 232, 200, 3).width, 454);
+  assert.deepEqual(detailLayout(Array(15).fill(100), 232, 1600).starts, [0, 5, 10]);
+});
+
+test('连续分组与穷举最优值一致：最高栏优先，其次栏高差', () => {
+  for (let n = 3; n <= 18; n++) {
+    const a = Array.from({ length: n }, (_, i) => (i * 73 + n * 47) % 151 + 20);
+    const sum = a.reduce((s, v) => s + v, 0);
+    const score = (starts) => {
+      const h = starts.map((i, j) => a.slice(i, starts[j + 1]).reduce((s, v) => s + v, 0));
+      return Math.max(...h) * (sum + 1) - Math.min(...h);
+    };
+    for (const k of [2, 3]) {
+      let best = Infinity;
+      for (let i = 1; i < n; i++) {
+        if (k === 2) best = Math.min(best, score([0, i]));
+        else for (let j = i + 1; j < n; j++) best = Math.min(best, score([0, i, j]));
+      }
+      assert.equal(score(detailLayout(a, 232, sum + 100, k).starts), best);
+    }
+  }
+});
+
+test('手动栏数写回与还原，兼容普通标签、横排和对照卡', () => {
+  const original = ['蓝灯', '形态:通用', '颜色:松绿', '细节分栏:示例'];
+  const tags = setDetailColumns([...original, '细节分栏：单栏', '细节分栏:三栏'], 2);
+  assert.deepEqual(tags, [...original, '细节分栏:双栏']);
+  assert.deepEqual(visibleTags(tags), ['蓝灯', '细节分栏:示例']);
+  const card = node({ details: ['A', 'B', 'C'], tags });
+  const parsed = parseArchMd(serializeArchMd({ title: '校样', nodes: [card], edges: [] })).nodes[0];
+  assert.equal(resolveCard(parsed).columnChoice, 2);
+  assert.deepEqual(parsed.details, card.details);
+  assert.equal(estimateNodeSize(parsed).width, 454);
+  assert.deepEqual(setDetailColumns(parsed.tags, 0), original);
+  for (const form of ['横排', '对照']) {
+    const fixed = { ...card, tags: ['形态:' + form, '细节分栏:双栏'] };
+    assert.equal(resolveCard(fixed).canSplit, false);
+    assert.equal(estimateNodeSize(fixed).width, 372);
+  }
 });
 
 test('标签区按贪婪折行估算：1 枚 28px，3 枚五字标签窄卡折两行 52px、宽卡一行 28px', () => {

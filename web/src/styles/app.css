@@ -3792,6 +3792,43 @@
   display: grid;
 }
 
+.node-points.detail-columns {
+  display: grid;
+  column-gap: var(--detail-gap);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.detail-column {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  list-style: none;
+}
+
+.detail-column + .detail-column::before {
+  content: "";
+  position: absolute;
+  inset-block: 10px;
+  left: calc((var(--detail-gap) + 1px) / -2);
+  width: 1px;
+  background: var(--card-border, var(--border-mid));
+}
+
+.detail-choices .card-menu-seg-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding-inline: 2px;
+}
+
+.detail-choices .card-menu-seg-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 .node-points.is-horizontal {
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);

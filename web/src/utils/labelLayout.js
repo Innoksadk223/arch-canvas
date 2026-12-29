@@ -310,7 +310,7 @@ const WIDE_CANDIDATES = buildCandidates(FALLBACK_RADIUS, 16, 16);
  * @param {{rects:Array, ports:Array}} params.obstacles 节点矩形与端口
  * @returns {Map<string,{x:number,y:number,shifted:boolean,leaderDist:number}>}
  */
-export function computeLabelPlacements({ items, obstacles, gap = PILL_GAP }) {
+export function computeLabelPlacements({ items, obstacles, gap = PILL_GAP, protectCards = false }) {
   const softGrid = createBoxGrid(GRID_CELL);
   for (const r of (obstacles && obstacles.rects) || []) softGrid.insert(r);
   for (const p of (obstacles && obstacles.ports) || []) {
@@ -337,6 +337,8 @@ export function computeLabelPlacements({ items, obstacles, gap = PILL_GAP }) {
       const box = boxAt(cx, cy, width, height);
       if (hitsPlaced(box, placedGrid, gap)) continue;
       const soft = hitsSoft(box, softGrid);
+      // 分栏时，锚点可能落在大卡中央。沿用原搜索次序，但不再让距离罚分压过正文避让。
+      if (protectCards && soft) continue;
       const score = c.dist + (soft ? NODE_PENALTY : 0);
       if (!best || score < best.score - 1e-9) {
         best = { score, x: cx, y: cy, box };
@@ -350,7 +352,7 @@ export function computeLabelPlacements({ items, obstacles, gap = PILL_GAP }) {
         const cx = anchorX + c.dx;
         const cy = anchorY + c.dy;
         const box = boxAt(cx, cy, width, height);
-        if (hitsPlaced(box, placedGrid, gap)) continue;
+        if (hitsPlaced(box, placedGrid, gap) || (protectCards && hitsSoft(box, softGrid))) continue;
         chosen = { x: cx, y: cy, box };
         break;
       }
@@ -384,6 +386,7 @@ export function computeBoardLabelLayout({
   pillSizes,
   portFanout,
   portOffsets,
+  protectCards = false,
 }) {
   const fanoutMap = portFanout || portOffsets || null;
   const meta = buildPillMeta({ edges, positions, selection, editingEdgeId });
@@ -432,6 +435,6 @@ export function computeBoardLabelLayout({
       edgeId: edge.id,
     });
   }
-  const placements = computeLabelPlacements({ items, obstacles });
+  const placements = computeLabelPlacements({ items, obstacles, protectCards });
   return { meta, placements, items };
 }

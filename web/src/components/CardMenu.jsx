@@ -9,6 +9,7 @@ import {
   HORIZONTAL_MIN_POINTS,
   resolveCard,
 } from '../utils/cardTypes.js';
+import { COLUMN_LABELS } from '../utils/detailLayout.js';
 import {
   AutoFormIcon,
   CheckIcon,
@@ -71,6 +72,8 @@ export default function CardMenu({
   onClose,
   onSetForm,
   onSetColor,
+  columnCount,
+  onSetColumns,
   onSwapCompare,
   onEditCompareHeaders,
   onOpenInspector,
@@ -151,6 +154,7 @@ export default function CardMenu({
     info.form,
     info.layout,
     info.formChoice,
+    columnCount,
     info.horizontalFallback,
     info.color,
     info.hasColorMarker,
@@ -321,6 +325,27 @@ export default function CardMenu({
           </div>
         )}
       </section>
+
+      {info.canSplit && (
+        <section className="card-menu-group" aria-label="细节排版">
+          <div className="card-menu-title">细节排版 · 当前{COLUMN_LABELS[columnCount]}</div>
+          <div className="card-menu-seg detail-choices" role="group" aria-label="细节栏数">
+            {COLUMN_LABELS.map((label, count) => (
+              <button
+                key={label}
+                type="button"
+                className={'card-menu-seg-btn' + (count === info.columnChoice ? ' is-active' : '')}
+                aria-pressed={count === info.columnChoice}
+                disabled={count > info.points.length}
+                onClick={() => onSetColumns?.(nodeId, count)}
+              >
+                {count === info.columnChoice && <CheckIcon size={11} />}
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="card-menu-group" aria-label="卡片颜色">
         <div className="card-menu-title">卡片颜色</div>

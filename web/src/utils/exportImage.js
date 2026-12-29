@@ -633,6 +633,17 @@ function collectSnapshot(root) {
         });
       }
 
+      for (const column of pointsEl.querySelectorAll('.detail-column + .detail-column')) {
+        const box = rectInCard(column);
+        const rule = getComputedStyle(column, '::before');
+        const width = px(rule.width, 1);
+        const x = box.x + px(rule.left, 0) + width / 2;
+        dividers.push({
+          kind: 'col', x1: x, x2: x, width, color: rule.backgroundColor,
+          y1: box.y + px(rule.top, 0), y2: box.y + box.height - px(rule.bottom, 0),
+        });
+      }
+
       const pointRows = [];
       for (const pointEl of Array.from(pointsEl.querySelectorAll('.node-point'))) {
         const pointStyle = getComputedStyle(pointEl);
