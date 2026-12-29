@@ -127,6 +127,20 @@ test('均匀整理：TB 沿 y 等距分布，x 保持不变', () => {
   assert.equal(res.positions.c.x, 30);
 });
 
+test('对齐后磁斥求解：同列卡片间距保持 REPULSION_GAP=24 且互不重叠', () => {
+  const positions = { a: { x: 100, y: 100 }, b: { x: 420, y: 110 }, c: { x: 740, y: 120 }, z: { x: 1100, y: 500 } };
+  const sizes = { a: { width: 232, height: 88 }, b: { width: 232, height: 88 }, c: { width: 232, height: 88 }, z: { width: 232, height: 88 } };
+  const res = computeBatchAlignment({ ids: ['a', 'b', 'c'], positions, sizes, mode: 'left', overlapGap: 24 });
+  assert.equal(res.positions.a.x, 100);
+  assert.equal(res.positions.b.x, 100);
+  assert.equal(res.positions.c.x, 100);
+  const gapAB = res.positions.b.y - (res.positions.a.y + sizes.a.height);
+  const gapBC = res.positions.c.y - (res.positions.b.y + sizes.b.height);
+  assert.ok(gapAB >= 24 && gapAB <= 24.05, `AB 净距应约为 24，实际 ${gapAB}`);
+  assert.ok(gapBC >= 24 && gapBC <= 24.05, `BC 净距应约为 24，实际 ${gapBC}`);
+  assert.deepEqual(res.positions.z, { x: 1100, y: 500 });
+});
+
 test('边界：少于两张或未知模式返回 null；已经对齐时 changedIds 为空', () => {
   const positions = { a: { x: 10, y: 10 }, b: { x: 10, y: 90 } };
   const sizes = { a: { width: 80, height: 50 }, b: { width: 80, height: 50 } };

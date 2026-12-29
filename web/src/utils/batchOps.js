@@ -8,6 +8,7 @@
  */
 import { CARD_COLOR_OPTIONS, CARD_FORMS, setCardColor, setFormMarker } from './cardTypes.js';
 import { rectForNode } from './nodePlacement.js';
+import { resolveCardOverlaps } from './cardRepulsion.js';
 
 function sameTagList(a, b) {
   const x = Array.isArray(a) ? a : [];
@@ -76,9 +77,10 @@ export function planBatchNodeForm(nodes, ids, form) {
  * @param {Record<string,{width:number,height:number}>} [args.sizes] 节点真实/估算尺寸
  * @param {'left'|'top'|'distribute'} args.mode
  * @param {'LR'|'TB'} [args.direction] 当前排版方向（仅 distribute 使用）
+ * @param {number} [args.overlapGap=0] 对齐后若大于 0，则经磁斥求解保证卡片净距 >= overlapGap
  * @returns {{ positions: Record<string,{x:number,y:number}>, changedIds: string[] } | null}
  */
-export function computeBatchAlignment({ ids, positions, sizes = {}, mode, direction = 'LR' } = {}) {
+export function computeBatchAlignment({ ids, positions, sizes = {}, mode, direction = 'LR', overlapGap = 0 } = {}) {
   const valid = Array.isArray(ids) ? ids : [];
   if (valid.length < 2) return null;
   const srcPositions = positions && typeof positions === 'object' ? positions : {};
@@ -124,11 +126,27 @@ export function computeBatchAlignment({ ids, positions, sizes = {}, mode, direct
     return null;
   }
 
-  const changedIds = [];
+  const alignedChanged = [];
   for (const r of rects) {
     const old = srcPositions[r.id];
     const np = next[r.id];
-    if (!old || Math.abs(old.x - np.x) > 0.01 || Math.abs(old.y - np.y) > 0.01) changedIds.push(r.id);
+    if (!old || Math.abs(old.x - np.x) > 0.01 || Math.abs(old.y - np.y) > 0.01) alignedChanged.push(r.id);
   }
-  return { positions: next, changedIds };
+  // 对齐/分布可能把卡片叠在一起：调用方要求 overlapGap > 0 时经磁斥求解推开，保证真实重叠为零；
+  // 未指定时保持纯对齐结果（兼容既有单测与几何语义）
+  const gap = Number.isFinite(overlapGap) && overlapGap > 0 ? overlapGap : 0;
+  const resolved = gap > 0 ? resolveCardOverlaps(next, sizes, { gap, maxIterations: 400 }) || {} : null;
+  const finalPositions = resolved && resolved.positions ? resolved.positions : next;
+  const candidates = new Set([
+    ...alignedChanged,
+    ...(resolved && Array.isArray(resolved.movedIds) ? resolved.movedIds : []),
+  ]);
+  const changedIds = [];
+  for (const id of candidates) {
+    const old = srcPositions[id];
+    const np = finalPositions[id];
+    if (!np) continue;
+    if (!old || Math.abs(old.x - np.x) > 0.01 || Math.abs(old.y - np.y) > 0.01) changedIds.push(id);
+  }
+  return { positions: finalPositions, changedIds };
 }

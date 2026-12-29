@@ -171,6 +171,8 @@ export default function Canvas({ store }) {
     selection,
     multiSelection,
     layoutSettling,
+    repellingIds,
+    resistingIds,
     highlightIds,
     editingEdgeId,
     viewportTarget,
@@ -234,6 +236,10 @@ export default function Canvas({ store }) {
   const pillSizesRef = useRef({});
   const [dimsVersion, setDimsVersion] = useState(0);
   const measuredRef = useRef(new Map());
+  const dimsNotifyTimersRef = useRef(new Map());
+  const pendingDragChangesRef = useRef(new Map());
+  const dragRafRef = useRef(0);
+  const dragIdsRef = useRef([]);
 
   // 窄屏断点订阅：缩略导航据此选择紧凑尺寸
   useEffect(() => {
@@ -279,6 +285,18 @@ export default function Canvas({ store }) {
     setMarqueeRect(null);
     setMarqueePreviewIds([]);
     multiDragRef.current = null;
+    dragIdsRef.current = [];
+    pendingDragChangesRef.current.clear();
+    if (dragRafRef.current) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = 0;
+    }
+    for (const timer of dimsNotifyTimersRef.current.values()) clearTimeout(timer);
+    dimsNotifyTimersRef.current.clear();
+    // 切换方案时清空上一张板的 DOM 实测缓存，同 id 卡片也重新测量并参与首轮旧板重叠检查
+    measuredRef.current.clear();
+    rfNodeCacheRef.current.clear();
+    setDimsVersion((v) => v + 1);
   }, [doc.id]);
 
   // 真正开始拖拽平移（isPanning）时清掉悬停高亮，避免拖拽中连线/标签闪烁；
@@ -288,6 +306,18 @@ export default function Canvas({ store }) {
   }, [isPanning]);
 
   useEffect(() => () => clearHoveredEdgeId(), []);
+
+  useEffect(
+    () => () => {
+      if (dragRafRef.current) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
+      for (const timer of dimsNotifyTimersRef.current.values()) clearTimeout(timer);
+      dimsNotifyTimersRef.current.clear();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!openMenuNodeId) return;
@@ -579,6 +609,8 @@ export default function Canvas({ store }) {
             ? `is-focus-related is-focus-${focusRole}`
             : '',
           isSearchHit ? 'is-search-hit' : '',
+          repellingIds?.has?.(n.id) ? 'is-repelling' : '',
+          resistingIds?.has?.(n.id) ? 'is-resisting' : '',
         ]
           .filter(Boolean)
           .join(' ') || undefined;
@@ -664,7 +696,7 @@ export default function Canvas({ store }) {
       return nextNode;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.nodes, positions, layoutDir, selectedNodeId, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId, focusScope, searchHitNodeId]);
+  }, [doc.nodes, positions, layoutDir, selectedNodeId, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId, focusScope, searchHitNodeId, repellingIds, resistingIds, dimsVersion]);
 
   // 关系标签全局自动避让：所有可见胶囊（含汇合组共用胶囊 / 编辑态输入框）在同一轮确定性求解中落位，
   // 两两不重叠；节点拖动、连线弯折、增删边、改标签、实测尺寸变化都会触发重排。
@@ -900,9 +932,33 @@ export default function Canvas({ store }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutDir]);
 
+  const flushPendingDragChanges = useCallback(() => {
+    dragRafRef.current = 0;
+    const map = pendingDragChangesRef.current;
+    if (!map.size) return;
+    pendingDragChangesRef.current = new Map();
+    storeRef.current.applyPositionChanges(Array.from(map.values()));
+  }, []);
+
+  const queueDragPosition = useCallback(
+    (id, position) => {
+      if (!id || !position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return;
+      pendingDragChangesRef.current.set(id, {
+        type: 'position',
+        id,
+        position: { x: position.x, y: position.y },
+      });
+      if (dragRafRef.current) return;
+      if (typeof requestAnimationFrame === 'function') {
+        dragRafRef.current = requestAnimationFrame(flushPendingDragChanges);
+      } else {
+        dragRafRef.current = setTimeout(flushPendingDragChanges, 16);
+      }
+    },
+    [flushPendingDragChanges],
+  );
+
   const handleNodesChange = useCallback((changes) => {
-    const positionChanges = [];
-    const multiChanges = [];
     for (const c of changes || []) {
       if (!c) continue;
       if (c.type === 'position' && c.position) {
@@ -917,11 +973,11 @@ export default function Canvas({ store }) {
           const dx = c.position.x - origin.x;
           const dy = c.position.y - origin.y;
           for (const [id, o] of Object.entries(md.origins)) {
-            multiChanges.push({ type: 'position', id, position: { x: o.x + dx, y: o.y + dy } });
+            queueDragPosition(id, { x: o.x + dx, y: o.y + dy });
           }
           continue;
         }
-        positionChanges.push(c);
+        queueDragPosition(c.id, c.position);
       } else if (c.type === 'dimensions' && c.dimensions) {
         // 记录实测尺寸并写回缓存节点对象，下一次重建节点时不会丢失 measured
         const dims = { width: c.dimensions.width, height: c.dimensions.height };
@@ -929,15 +985,24 @@ export default function Canvas({ store }) {
         measuredRef.current.set(c.id, dims);
         const cached = rfNodeCacheRef.current.get(c.id);
         if (cached) cached.measured = { width: dims.width, height: dims.height };
-        if (!prev || Math.abs(prev.width - dims.width) > 0.5 || Math.abs(prev.height - dims.height) > 0.5) {
+        const changed =
+          !prev || Math.abs(prev.width - dims.width) > 0.5 || Math.abs(prev.height - dims.height) > 0.5;
+        if (changed) {
           setDimsVersion((v) => v + 1);
+          // 140ms 防抖：输入中连续变高只触发一次锚点消重叠，不打断输入焦点
+          const timers = dimsNotifyTimersRef.current;
+          const oldTimer = timers.get(c.id);
+          if (oldTimer) clearTimeout(oldTimer);
+          const timer = setTimeout(() => {
+            timers.delete(c.id);
+            const latest = measuredRef.current.get(c.id);
+            if (latest) storeRef.current.notifyNodeMeasured?.(c.id, latest);
+          }, 140);
+          timers.set(c.id, timer);
         }
-        storeRef.current.notifyNodeMeasured?.(c.id, dims);
       }
     }
-    if (multiChanges.length) storeRef.current.applyPositionChanges(multiChanges);
-    else if (positionChanges.length) storeRef.current.applyPositionChanges(positionChanges);
-  }, []);
+  }, [queueDragPosition]);
 
   const handleConnect = useCallback((connection) => {
     storeRef.current.connectNodes(connection);
@@ -1227,6 +1292,7 @@ export default function Canvas({ store }) {
     const current = storeRef.current;
     const multi = Array.isArray(current.multiSelection) ? current.multiSelection : [];
     const nodeId = node?.id;
+    let draggedIds = nodeId ? [nodeId] : [];
     if (multi.length >= 2 && nodeId && multi.includes(nodeId)) {
       const origins = {};
       for (const id of multi) {
@@ -1234,6 +1300,7 @@ export default function Canvas({ store }) {
         if (p) origins[id] = { x: p.x, y: p.y };
       }
       multiDragRef.current = { primaryId: nodeId, origins };
+      draggedIds = [nodeId, ...multi.filter((id) => id !== nodeId && origins[id])];
     } else {
       multiDragRef.current = null;
       if (multi.length >= 2 && nodeId && !multi.includes(nodeId)) {
@@ -1241,16 +1308,30 @@ export default function Canvas({ store }) {
         current.setMultiSelection?.([]);
       }
     }
-    current.handleNodeDragStart();
+    dragIdsRef.current = draggedIds;
+    pendingDragChangesRef.current.clear();
+    current.handleNodeDragStart({ draggedIds });
     triggerDragPulse(node?.id, current.doc?.edges || []);
   }, []);
 
-  const handleNodeDragStop = useCallback(() => {
+  const handleNodeDragStop = useCallback((_event, node) => {
+    flushPendingDragChanges();
+    const md = multiDragRef.current;
+    const stored = dragIdsRef.current;
+    const draggedIds =
+      stored && stored.length
+        ? stored
+        : md
+          ? [md.primaryId, ...Object.keys(md.origins).filter((id) => id !== md.primaryId)]
+          : node?.id
+            ? [node.id]
+            : [];
     multiDragRef.current = null;
+    dragIdsRef.current = [];
     setInkPulseDragging(false);
     setIsNodeDragging(false);
-    storeRef.current.handleNodeDragStop();
-  }, []);
+    storeRef.current.handleNodeDragStop({ draggedIds });
+  }, [flushPendingDragChanges]);
 
   const handleEdgeClick = useCallback((event, edge) => {
     event.stopPropagation?.();

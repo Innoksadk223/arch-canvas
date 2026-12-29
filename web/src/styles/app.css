@@ -3483,6 +3483,31 @@
 
 /* ---------- 4) 节点实体纸卡（非对称呼吸感 + 禁止单侧彩条） ---------- */
 
+/* 磁斥防重叠：拖动卡自身绝不加位置过渡（跟手无拖影）；受力时只给极克制的边框/柔影；被推开的卡走阻尼过渡 */
+.react-flow__node.dragging {
+  transition: none !important;
+}
+
+.react-flow__node.is-resisting:not(.dragging) .node-card {
+  border-color: var(--border-mid);
+  box-shadow: var(--shadow-card), 0 0 0 2px var(--accent-soft);
+}
+
+.arch-flow.is-export-static .react-flow__node,
+.arch-flow.is-export-static .node-card {
+  transition: none !important;
+}
+
+.arch-flow.is-export-static .react-flow__node.is-repelling,
+.arch-flow.is-export-static .react-flow__node.is-resisting {
+  transition: none !important;
+}
+
+.arch-flow.is-export-static .react-flow__node.is-resisting .node-card {
+  border-color: var(--border-hair) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
 .node-card {
   width: var(--node-width);
   padding: 8px 16px;
@@ -6068,6 +6093,21 @@
 
 :where(.icon-btn, .ai-btn, .theme-btn, .dock-btn, .mode-btn, .bg-option, .quick-chip, .sync-pill, .task-check, .btn, .node-point-add, .node-compare-add):not(:disabled):active {
   transition-duration: var(--dur-press);
+}
+
+/* 磁斥阻尼让位：仅用户未要求减少动态时启用；被拖卡由 .dragging 排除 */
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node.is-repelling:not(.dragging) {
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__node.dragging,
+  .react-flow__node.is-repelling,
+  .react-flow__node.is-resisting {
+    transition: none !important;
+  }
 }
 
 /* 工具栏层次：主操作（新增卡片）略重，其余控件降一档明度与字重 */

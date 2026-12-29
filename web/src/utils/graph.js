@@ -192,13 +192,13 @@ export function findFreePosition(base, positions, excludeId = null, step = null,
 }
 
 /** 无连线时的网格排版（按每列最大宽 / 每行最大高留出间距） */
-function gridLayout(nodes) {
+function gridLayout(nodes, providedSizes = null) {
   const out = {};
   const n = nodes.length;
   if (!n) return out;
   const cols = Math.ceil(Math.sqrt(n));
   const rows = Math.ceil(n / cols);
-  const sizes = nodeSizesMap(nodes);
+  const sizes = providedSizes || nodeSizesMap(nodes);
   const gapX = 48;
   const gapY = 44;
   const colW = new Array(cols).fill(0);
@@ -243,9 +243,9 @@ function rectsOverlap(aPos, aSize, bPos, bSize, gap = 0) {
   );
 }
 
-/** 消除估算矩形之间的重叠：按排版方向顺序落位，冲突时沿另一轴推开并重新检查 */
-function resolveEstimatedOverlaps(nodes, positions, direction) {
-  const sizes = nodeSizesMap(nodes);
+/** 消除矩形之间的重叠：按排版方向顺序落位，冲突时沿另一轴推开并重新检查（接受实测尺寸，缺失回退估算） */
+function resolveEstimatedOverlaps(nodes, positions, direction, providedSizes = null) {
+  const sizes = providedSizes || nodeSizesMap(nodes);
   const order = nodes
     .filter((n) => isFinitePos(positions[n.id]))
     .slice()
@@ -293,19 +293,25 @@ export function computeTidyLayout(nodes, edges, options = {}) {
         : 'LR';
   const direction = requested === 'TB' ? 'TB' : 'LR';
   if (!list.length) return { direction, positions: {} };
-  const positions = resolveEstimatedOverlaps(list, computeDagreLayout(list, edges, direction), direction);
+  const providedSizes = options && typeof options === 'object' ? options.sizes || null : null;
+  const positions = resolveEstimatedOverlaps(
+    list,
+    computeDagreLayout(list, edges, direction, providedSizes),
+    direction,
+    providedSizes,
+  );
   return { direction, positions };
 }
 
-export function computeDagreLayout(nodes, edges, direction = 'LR') {
+export function computeDagreLayout(nodes, edges, direction = 'LR', providedSizes = null) {
   const list = Array.isArray(nodes) ? nodes : [];
   const out = {};
   if (!list.length) return out;
   const validEdges = (Array.isArray(edges) ? edges : []).filter((e) => e && e.source && e.target && e.source !== e.target);
-  if (!validEdges.length) return gridLayout(list);
+  const sizes = providedSizes || nodeSizesMap(list);
+  if (!validEdges.length) return gridLayout(list, sizes);
 
   const ids = new Set(list.map((n) => n.id));
-  const sizes = nodeSizesMap(list);
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
   const dir = direction === 'TB' ? 'TB' : 'LR';
@@ -332,9 +338,9 @@ export function computeDagreLayout(nodes, edges, direction = 'LR') {
   try {
     dagre.layout(g);
   } catch {
-    return gridLayout(list);
+    return gridLayout(list, sizes);
   }
-  const fallback = gridLayout(list);
+  const fallback = gridLayout(list, sizes);
   for (const n of list) {
     const p = g.node(n.id);
     const s = sizeOf(sizes, n.id);

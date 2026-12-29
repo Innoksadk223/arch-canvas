@@ -25,6 +25,7 @@
  */
 
 import { normalizeDetailText } from '../../../shared/dsl.mjs';
+import { parseBlocks, parseInline } from './cardMarkdown.js';
 
 export const NODE_WIDTH_STD = 232;
 export const NODE_WIDTH_WIDE = 372;
@@ -683,7 +684,7 @@ export function resolveCard(node) {
 }
 
 // ---------------------------------------------------------------------------
-// 尺寸估算
+// 尺寸估算（对齐当前 CSS 实际字号、行高、内边距与 Markdown 块级额外高度）
 
 /** 估算一段文本在给定像素宽度与字号下占几行（中文按全角宽，拉丁字符按约 0.55 宽） */
 function wrapLineCount(text, widthPx, fontSize, lineHeight) {
@@ -706,25 +707,109 @@ function lineH(lines, fontSize, lineHeight) {
   return lines * fontSize * lineHeight;
 }
 
-/** 纵列条目高度：每行上下内边距 15px + 行间分隔线 1px（偏保守，宁多勿少） */
+/** 把行内 Markdown AST 还原为可见文本宽度估算（去掉 ** * ~~ == ` 等标记符号） */
+function inlinePlainText(line) {
+  const walk = (nodes) => {
+    let out = '';
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      if (!node) continue;
+      if (node.type === 'text' || node.type === 'code') out += String(node.value ?? '');
+      else if (Array.isArray(node.children)) out += walk(node.children);
+    }
+    return out;
+  };
+  return walk(parseInline(String(line ?? '')));
+}
+
+/**
+ * 把卡片正文 / 要点 / 对照条目按真实 Markdown 块级规则估算高度：
+ * 段落行高 + 段落间距 5px、小标题 13/12.8/12px + 上下距 7/3px、列表上下距 4px、
+ * 引用上下距 5px + 左内边距 11px、分割线上下距 8px。
+ * 纯单行无标记文本走最轻量的单行估算，结果与旧口径一致。
+ */
+function markdownPlainBlocks(text) {
+  const src = String(text ?? '').replace(/\r\n?/g, '\n');
+  if (!src.trim()) return [];
+  return parseBlocks(src);
+}
+
+function estimateRichTextHeight(text, widthPx, fontSize, lineHeight) {
+  const src = String(text ?? '');
+  if (!src.trim()) return 0;
+  const blocks = markdownPlainBlocks(src);
+  if (!blocks.length) return 0;
+  // 快速路径：单段落单行纯文本（与旧估算同口径，不引入额外块间距）
+  if (
+    blocks.length === 1 &&
+    blocks[0].type === 'paragraph' &&
+    blocks[0].lines.length === 1
+  ) {
+    const plain = inlinePlainText(blocks[0].lines[0]);
+    return lineH(wrapLineCount(plain || ' ', widthPx, fontSize, lineHeight), fontSize, lineHeight);
+  }
+  let total = 0;
+  let prevType = null;
+  for (const block of blocks) {
+    if (block.type === 'paragraph') {
+      if (prevType === 'paragraph') total += 5;
+      const plain = block.lines.map((l) => inlinePlainText(l)).join('\n');
+      total += lineH(Math.max(1, wrapLineCount(plain || ' ', widthPx, fontSize, lineHeight)), fontSize, lineHeight);
+      prevType = 'paragraph';
+    } else if (block.type === 'heading') {
+      const hFont = block.level === 1 ? 13 : block.level === 2 ? 12.8 : 12;
+      const plain = inlinePlainText(block.text);
+      const lines = wrapLineCount(plain || ' ', widthPx, hFont, 1.42);
+      const topMargin = prevType === null ? 0 : 7;
+      total += topMargin + lineH(lines, hFont, 1.42) + 3;
+      prevType = 'heading';
+    } else if (block.type === 'list') {
+      const topMargin = prevType === null ? 0 : 4;
+      total += topMargin + 4;
+      const markW = block.ordered ? 16 : 12;
+      const itemW = Math.max(40, widthPx - markW);
+      for (const item of block.items) {
+        const plain = inlinePlainText(item.text);
+        total += lineH(Math.max(1, wrapLineCount(plain || ' ', itemW, fontSize, lineHeight)), fontSize, lineHeight);
+      }
+      prevType = 'list';
+    } else if (block.type === 'quote') {
+      const topMargin = prevType === null ? 0 : 5;
+      total += topMargin + 5;
+      const innerW = Math.max(40, widthPx - 11);
+      const plainLines = block.lines.map((l) => inlinePlainText(l));
+      let lines = 0;
+      for (const l of plainLines) lines += wrapLineCount(l || ' ', innerW, fontSize, lineHeight);
+      total += lineH(Math.max(1, lines), fontSize, lineHeight);
+      prevType = 'quote';
+    } else if (block.type === 'hr') {
+      const topMargin = prevType === null ? 0 : 8;
+      total += topMargin + 8;
+      prevType = 'hr';
+    }
+  }
+  return total;
+}
+
+/** 纵列条目高度：容器 margin-top 4 + border 1 + 每行内边距 15px + 14px/1.55 文本 + 行间 1px */
 function verticalPointsHeight(points, innerW) {
   const textW = Math.max(40, innerW - 15 - 9 - 18);
   let rows = 0;
   for (const p of points) {
-    const lines = wrapLineCount(p, textW, 12.5, 1.5);
-    rows += 15 + lineH(lines, 12.5, 1.5);
+    rows += 17 + estimateRichTextHeight(p, textW, 14, 1.55);
   }
   rows += Math.max(0, points.length - 1) * 1;
-  return 8 + 1 + rows;
+  return 4 + 1 + rows;
 }
 
-/** 横排条目高度：2–3 条短条目等宽分栏，编号在上、文字在下 */
+/** 横排条目高度：2–3 条短条目等宽分栏，编号在上、文字在下（14px/1.55） */
 function horizontalPointsHeight(points, innerW) {
   const colW = Math.max(40, (innerW - (points.length - 1)) / points.length - 12);
   let maxLines = 1;
-  for (const p of points) maxLines = Math.max(maxLines, wrapLineCount(p, colW, 12, 1.5));
-  const numberH = 14.5 + 4;
-  return 8 + 1 + 9 + 4 + numberH + lineH(maxLines, 12, 1.5) + 6;
+  for (const p of points) {
+    const plain = inlinePlainText(p);
+    maxLines = Math.max(maxLines, wrapLineCount(plain || ' ', colW, 14, 1.55));
+  }
+  return 4 + 1 + 9 + 14 + 4 + lineH(maxLines, 14, 1.55) + 4;
 }
 
 /**
@@ -756,20 +841,24 @@ function tagsEstimateHeight(tags, innerW) {
   return 9 + rows * 19 + (rows - 1) * 5;
 }
 
+/** CSS 实际口径：卡片宽度含 1px 边框与左右 16px 内边距，标准卡正文可用宽 198px、宽卡 338px */
+const CARD_PAD_X = 16;
+const CARD_BORDER = 2;
+/** 保守余量：宁可多留几像素，不让卡片互相压住（Markdown 折行/字体度量误差兜底） */
+const SIZE_SAFETY = 9;
+
 /**
- * 估算卡片实际尺寸（用于 dagre 自动排版与新节点落位避让）。
+ * 估算卡片实际尺寸（用于 dagre 自动排版、新节点落位避让与旧板兼容兜底）。
  * 覆盖 6 种形态：标准宽 232px（通用/任务/想法/问题），加宽 372px（列表/对照）。
- * 估算略偏保守（宁可多留几像素，不让卡片互相压住）。
+ * 字号/行高/内边距对齐当前 CSS：标题 16px/1.3（想法 18px/1.42、问题 17px/1.42），
+ * 正文 14px/1.55，Markdown 标题/列表/引用/分割线额外高度计入。
  */
 export function estimateNodeSize(node) {
   const safe = node && typeof node === 'object' ? node : {};
   const info = resolveCard(safe);
   const { form, width } = info;
-  const padX = form === 'points' || form === 'compare' ? 16 : 15;
-  const innerW = width - padX * 2;
-  const border = 2;
+  const innerW = width - CARD_PAD_X * 2 - CARD_BORDER;
   const tagsH = tagsEstimateHeight(info.visibleTags, innerW);
-  const headH = 24;
   const title = String(safe.title ?? '').trim() || '未命名节点';
   const points = info.points;
 
@@ -782,69 +871,80 @@ export function estimateNodeSize(node) {
   }
 
   if (form === 'general') {
-    const titleH = lineH(wrapLineCount(title, innerW, 14.5, 1.38), 14.5, 1.38) + 7;
+    // .node-card padding 8px 16px；.node-head margin-bottom 6；标题 16px/1.3 + 下距 4；正文 14px/1.55
+    const titleH = lineH(wrapLineCount(title, innerW, 16, 1.3), 16, 1.3) + 4;
     const descText = String(safe.detail ?? '').trim();
-    const descH = descText ? lineH(wrapLineCount(descText, innerW, 12.5, 1.54), 12.5, 1.54) + 4 : 0;
-    const height = Math.ceil(25 + border + headH + titleH + descH + pointsH + tagsH + 4);
+    const descH = descText ? estimateRichTextHeight(descText, innerW, 14, 1.55) + 4 : 0;
+    const height = Math.ceil(8 + 8 + CARD_BORDER + 18 + 6 + titleH + descH + pointsH + tagsH + 4 + SIZE_SAFETY);
     return { width, height: Math.max(NODE_HEIGHT_EST, height), form, layout: null };
   }
 
   if (form === 'task') {
-    const titleW = Math.max(60, innerW - 24); // 标题左侧留出 15px 勾选框与间距
-    const titleH = lineH(wrapLineCount(title, titleW, 14.5, 1.38), 14.5, 1.38) + 7;
+    // 勾选框 15px + 间距 9px；标题 16px/1.3，margin 2px 0 5px
+    const titleW = Math.max(60, innerW - 24);
+    const titleH = lineH(wrapLineCount(title, titleW, 16, 1.3), 16, 1.3) + 2 + 5;
     const descText = String(safe.detail ?? '').trim();
-    const descH = descText ? lineH(wrapLineCount(descText, innerW, 12.5, 1.54), 12.5, 1.54) + 4 : 0;
-    const height = Math.ceil(25 + border + headH + titleH + descH + pointsH + tagsH + 4);
+    const descH = descText ? estimateRichTextHeight(descText, innerW, 14, 1.55) + 4 : 0;
+    const height = Math.ceil(8 + 8 + CARD_BORDER + 18 + 4 + titleH + descH + pointsH + tagsH + 4 + SIZE_SAFETY);
     return { width, height: Math.max(NODE_HEIGHT_EST, height), form, layout: null };
   }
 
   if (form === 'idea') {
-    // CSS 口径：padding 17px 15px 18px、head margin-bottom 8、标题 margin 4px 0 2px（17.5/1.46）
-    const titleW = Math.max(60, innerW - 12);
-    const lines = wrapLineCount(title, titleW, 17.5, 1.46);
-    const titleLinesH = lineH(lines, 17.5, 1.46);
-    const height = Math.ceil(72 + titleLinesH + pointsH + tagsH);
+    // .node-card--idea padding 16px；.node-head margin-bottom 8；标题 18px/1.42 + 下距 4
+    // 保留保守常量余量，避免旧画板想法卡压住下方卡片
+    const titleW = Math.max(60, innerW - 6);
+    const lines = wrapLineCount(title, titleW, 18, 1.42);
+    const titleH = lineH(lines, 18, 1.42) + 4;
+    const height = Math.ceil(16 + 16 + CARD_BORDER + 18 + 8 + titleH + pointsH + tagsH + SIZE_SAFETY + 10);
     return { width, height: Math.max(100, height), form, layout: null };
   }
 
   if (form === 'question') {
-    // 问题卡条目下方常驻「补充追问」轻入口（选中/悬停显露但占位常驻）：与列表卡添加按钮同口径 8+26
-    const titleW = Math.max(60, innerW - 24); // 左侧问号印记
-    const titleH = lineH(wrapLineCount(title, titleW, 15, 1.45), 15, 1.45) + 8;
+    // .node-card--question padding-bottom 9；头部 min-height 18 + 下距 4；
+    // 标题 17px/1.42 + 左留 24px 问号印记 + 下距 8；保留「补充追问」入口 34px 保守占位
+    const titleW = Math.max(60, innerW - 24);
+    const titleH = lineH(wrapLineCount(title, titleW, 17, 1.42), 17, 1.42) + 8;
     const descText = String(safe.detail ?? '').trim();
-    const descH = descText ? lineH(wrapLineCount(descText, innerW, 12.5, 1.54), 12.5, 1.54) + 4 : 0;
+    const descH = descText ? estimateRichTextHeight(descText, innerW, 14, 1.55) + 4 : 0;
     const addH = 8 + 26;
-    const height = Math.ceil(25 + border + headH + titleH + descH + pointsH + addH + tagsH + 4);
-    return { width, height: Math.max(110, height), form, layout: null };
+    const height = Math.ceil(
+      8 + 9 + CARD_BORDER + 18 + 4 + titleH + descH + pointsH + addH + tagsH + 4 + SIZE_SAFETY,
+    );
+    return { width, height: Math.max(119, height), form, layout: null };
   }
 
   if (form === 'compare') {
-    const titleH = lineH(wrapLineCount(title, innerW, 14.5, 1.38), 14.5, 1.38) + 8;
+    // .node-card--compare padding 16px；头部 18 + 8；标题 16px/1.3 + 4；
+    // 栏头 min-height 20 + 8；每条 14px/1.55 + 上下 15px 内边距 + 行间 1px；添加入口 8+24
+    const titleH = lineH(wrapLineCount(title, innerW, 16, 1.3), 16, 1.3) + 4;
     const compareInfo = info.compare || parseCompareColumns(safe);
     const introText = String(compareInfo.intro ?? '').trim();
-    const introH = introText ? lineH(wrapLineCount(introText, innerW, 12.5, 1.54), 12.5, 1.54) + 6 : 0;
-    const colW = Math.max(60, (innerW - 1 - 24) / 2 - 8);
+    const introH = introText ? estimateRichTextHeight(introText, innerW, 14, 1.55) + 6 : 0;
+    const colW = Math.max(40, (innerW - 1 - 12) / 2 - 12);
     const columnHeight = (items) => {
-      if (!items.length) return 34;
       let rows = 0;
       for (const item of items) {
-        rows += 15 + lineH(wrapLineCount(item, colW, 12.5, 1.5), 12.5, 1.5);
+        rows += 15 + estimateRichTextHeight(item, colW, 14, 1.55);
       }
       rows += Math.max(0, items.length - 1) * 1;
-      return 32 + rows;
+      return 20 + 8 + rows + 8 + 24;
     };
     const columnsH = Math.max(columnHeight(compareInfo.left), columnHeight(compareInfo.right));
-    const addH = 8 + 24;
-    const height = Math.ceil(25 + border + headH + titleH + introH + 8 + columnsH + addH + tagsH + 6);
+    const height = Math.ceil(
+      16 + 16 + CARD_BORDER + 18 + 8 + titleH + introH + 8 + columnsH + tagsH + 4 + SIZE_SAFETY,
+    );
     return { width, height: Math.max(150, height), form, layout: null };
   }
 
-  // 列表卡（points）
-  const titleH = lineH(wrapLineCount(title, innerW, 14.5, 1.38), 14.5, 1.38) + 8;
+  // 列表卡（points）：.node-card--points padding 16px；头部 18 + 8；标题 16px/1.3 + 4；
+  // 添加入口 8 + 26；正文条目按横排/纵列实际字号 14px/1.55 估算
+  const titleH = lineH(wrapLineCount(title, innerW, 16, 1.3), 16, 1.3) + 4;
   const descText = String(safe.detail ?? '').trim();
-  const descH = descText ? lineH(wrapLineCount(descText, innerW, 12.5, 1.54), 12.5, 1.54) + 4 : 0;
+  const descH = descText ? estimateRichTextHeight(descText, innerW, 14, 1.55) + 4 : 0;
   const addH = 8 + 26;
-  const height = Math.ceil(25 + border + headH + titleH + descH + pointsH + addH + tagsH + 4);
+  const height = Math.ceil(
+    16 + 16 + CARD_BORDER + 18 + 8 + titleH + descH + pointsH + addH + tagsH + 4 + SIZE_SAFETY,
+  );
   return { width, height: Math.max(120, height), form, layout: info.layout };
 }
 

@@ -102,3 +102,61 @@
 - 证据目录：`.tmp/legion-nav-bravo/.tmp/legion-nav-bravo-evidence/`（含 25 张编号截图、导出 SVG 与哈希记录）。
 - 未测/边界：未在真实中文输入法键盘上做整轮候选词确认（已用 CompositionEvent + isComposing 事件级验证）；未做 Safari/Firefox 实机；搜索面板内多按钮 Tab 圈闭仅按共用 `trapTabKey` 逻辑接入，未逐焦点走查；PNG 只核对最终 blob 类型/大小与生成成功，未做逐像素对比。
 
+
+---
+
+## 6. 第二阶段：磁斥防重叠（分支 `legion/repel-bravo`）
+
+### 6.1 任务边界
+
+- 基准：`legion/nav-bravo` 的 `e5787a9`（已含 A 搜索、B 局部聚焦、C 缩略图、D 流墨脉冲）。
+- 独立 worktree：`.tmp/legion-repel-bravo`，分支 `legion/repel-bravo`；不碰 `main`、`polish-arch-board-design-system`、真实 `boards/` 与 `boards/.layout/`、4173 服务、主工作区未跟踪 `package-lock.json`；不推送。
+- 与 Foxtrot 接口契约：`web/src/utils/cardRepulsion.js`（`REPULSION_GAP=24`、`REPULSION_RANGE=24`、`computeRectsOverlap`、`applyDragRepulsion`、`resolveCardOverlaps`、`settleDragRelease`）。业务代码只 `import` 该模块；本地可用未跟踪占位实现构建/实测，提交前删除。
+- 绝不提交 `web/src/utils/cardRepulsion.js`、`web/test-cardRepulsion.mjs`、`web/src/utils/boardNavigation.js`、`web/test-boardNavigation.mjs`（Charlie 合并时统一整合）。
+- 新增依赖为零；不改变既有主题、字体、底纹与连线对比度；校样用相同内容、相同坐标与同一视口，不移动样板掩盖重叠。
+
+### 6.2 目标与路径
+
+- 核心：卡片之间绝不重叠；拖动靠近时邻居先软让位、贴近后被高阻尼平滑弹开并级联；拖动卡感受抗挤压且跟手无卡顿；松手严格零重叠后入撤销栈保存。
+- 覆盖 Delta 查出的 5 类重叠路径：拖动、新增卡片、内容变高/换形态、排版整理/批量对齐、旧板打开。
+- 视觉反馈克制（复用三主题变量），静态导出不得带入磁斥瞬时态；`prefers-reduced-motion: reduce` 下瞬时落位无过渡动画。
+
+### 6.3 执行步骤
+
+1. [x] 校准 `estimateNodeSize`：对齐 CSS 实际字号行高（标题 16px/1.3、想法 18px/1.42、问题 17px/1.42、正文 14px/1.55、内边距、Markdown 标题/列表/引用额外高度）。
+2. [x] 建立未跟踪占位模块 `cardRepulsion.js`、`boardNavigation.js` 并对齐契约（提交前删除）。
+3. [x] `useBoardStore.js`：接入 `applyDragRepulsion` 帧更新、`settleDragRelease` 松手收口、`resolveCardOverlaps` 内容变高/新增卡校正/旧板自动弹开与可撤销提示、排版/整理/批量对齐后零重叠；修复 `pendingPlacementRef` 单槽与 1800ms 过期漏洞。
+4. [x] `Canvas.jsx`：拖动 RAF 节流、多选组刚性平移与推撞、松手收口；`dimensions` 真实变化 120–160ms 防抖触发 anchor 解析；首轮 DOM 实测后的旧板重叠检查；磁斥类名与导出静态清理。
+5. [x] `graph.js` / `batchOps.js`：排版与整理接受实测尺寸（缺失回退校准估算），批量对齐/分布后经 `resolveCardOverlaps` 弹出零重叠。
+6. [x] `app.css`：`.is-repelling` 高阻尼 `transform 260ms cubic-bezier(0.22, 1, 0.36, 1)`（仅在 `prefers-reduced-motion: no-preference`，`.dragging` 节点 `transition: none`）、`.is-resisting` 极克制边框/柔影反馈；导出态排除。
+7. [x] 运行既有 `npm test` 与 `npm run build:web` 全绿（补充必要的单元测试）。
+8. [x] 隔离端口 + 虚构样板 + `ego-browser` 实测 8 组场景并截图到 `.tmp/legion-repel-bravo-evidence/`。
+9. [x] 清理隔离服务、占位模块与 `web/node_modules` 软链，提交到 `legion/repel-bravo`，更新本清单与实测记录。
+
+### 6.4 验收标准与勾选清单
+
+- [x] 场景 1：拖动单卡靠近/挤压/松手多帧采样——先阻力让位，松手净距达标，真实重叠面积 = 0，拖动卡无卡顿拖影。
+- [x] 场景 2：多选拖拽两张卡推撞第三张——组内相对距离不变，第三张弹开，零重叠。
+- [x] 场景 3：编辑输入超长混排标题 / 切换对照形态（232→372）——原卡不动，邻居自动弹开，零重叠，输入焦点不丢。
+- [x] 场景 4：批量左对齐多张卡后自动弹开，零重叠。
+- [x] 场景 5：打开含重叠坐标旧板——重叠卡弹开、远端未重叠卡坐标不动、出现中文可撤销提示、⌘Z 还原。
+- [x] 场景 6：一键整理 / 自动排版后实测 DOM 零重叠。
+- [x] 场景 7：连续快速按 Tab 新增 4 张卡，零重叠。
+- [x] 场景 8：`prefers-reduced-motion: reduce` 瞬时让位无过渡动画；三主题视觉和谐无回归；静态导出不含磁斥瞬时态。
+- [x] 既有 `npm test` 全部通过；`npm run build:web` 成功。
+- [x] 截图与数值证据保存在 `.tmp/legion-repel-bravo-evidence/`；临时服务已停；`git status` 不含 4 个禁提交文件与占位软链。
+
+### 6.5 实测记录
+
+隔离环境：临时板目录 `.tmp/legion-repel-bravo-verify`、服务 `127.0.0.1:4192`、截图证据 `.tmp/legion-repel-bravo-evidence/`；真实 `boards/`、4173 服务未触碰。
+
+- 场景 1（拖动单卡）：拖 a 靠近 b，b 从 x=450 让位到 708（中段）再到 776；松手 a 停在 (357, 260)，与 b 净距约 24px（实测 24.01px），重叠面积 0；拖动节点 `transition: none`，邻居让位 `260ms`；`is-resisting`/`is-repelling` 类随拖动出现、松手消失。证据 `01-drag-mid.png`、`01-drag-after.png`。
+- 场景 2（多选推撞）：Shift 多选 e、f 一起拖动，组内相对偏移保持 (-360, 0)；g 从 (820, 384) 被推到 (870.5, 370.04)，远端 a 不动；松手全板零重叠。证据 `02-multi-mid.png`、`02-multi-after.png`。
+- 场景 3（编辑变高 / 换形态）：a 标题输入超长中英混排，卡片高度 115.24→306.55，输入焦点保留；b、c 自动弹开；切换对照形态后宽度 232→372，c 弹到上方、b 弹到下方，零重叠。证据 `03-edit-mid.png`、`03-edit-after.png`、`03-form-compare.png`。
+- 场景 4（批量左对齐）：a、b、c 左对齐后 x 对齐到 80，b y=332、c y=444，同列间距约 24px，零重叠；⌘Z 可还原。证据 `04-align-before.png`、`04-align-after.png`。
+- 场景 5（旧重叠板）：打开 a/b 坐标重叠的旧板，b 从 y=156 弹到 232（净距约 24px），a 与远卡 c 坐标不动，出现中文提示「检测到 1 处卡片重叠，已自动弹开，可按 ⌘Z 还原」；⌘Z 恢复旧坐标。证据 `05-overlap-spread.png`、`05-overlap-undone.png`。
+- 场景 6（整理 / 自动排版）：一键整理后八卡落位 a(80,90) b(336,90) c(592,90) d(1048,90) / e(80,330) f(336,330) g(592,330) h(1048,330)，零重叠；自动排版三列布局实测 DOM 零重叠。证据 `06-tidy.png`、`06-layout-auto.png`。
+- 场景 7（连续 Tab 新增）：1.6 秒内连按 4 次 Tab，共 12 张卡，全部零重叠，无报错。证据 `07-tab-add.png`。
+- 场景 8（动效降级 / 三主题 / 导出）：`prefers-reduced-motion: reduce` 下让位过渡 0s、无运行中动画，但推挤数值仍生效；三主题截图无视觉回归；导出前注入 `is-repelling`/`is-resisting` 的 SVG 与基线 SVG 逐字节一致（15828 字节）。证据 `08-reduced-motion.png`、`08-theme-*.png`、`export-transient.svg`、`export-baseline.svg`。
+- 自动化：`npm test` 全绿（含 `test-batchOps` 10 项、`test-cardTypes` 63 项等），`npm run build:web` 成功。
+- 真实模块联调（临时取 `legion/repel-foxtrot` 的 `cardRepulsion.js` 与 `legion/nav-foxtrot` 的 `boardNavigation.js`，未提交）：`npm test` 全绿；冒烟拖 a 挤 b 时 b 从 x=520 让到 633.14，松手 a=422.22、b=679.89（净距 25.67px > 24，零重叠）；旧重叠板 b 从 y=150 弹到 232.02（净距 24.02px），a/c 不动。

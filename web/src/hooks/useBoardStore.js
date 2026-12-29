@@ -36,6 +36,14 @@ import {
   computeBatchAlignment,
 } from '../utils/batchOps.js';
 import {
+  REPULSION_GAP,
+  REPULSION_RANGE,
+  computeRectsOverlap,
+  applyDragRepulsion,
+  resolveCardOverlaps,
+  settleDragRelease,
+} from '../utils/cardRepulsion.js';
+import {
   DEFAULT_DIR,
   isFinitePos,
   clonePositions,
@@ -206,6 +214,47 @@ function buildBoardSyncState({ board, prevDoc, prevPositions, prevSelection, pre
   return { nextDoc, nextPositions, nextEdgeBends, nextSel, nextBoards, prevMap, changedIds, filled };
 }
 
+function sameIdSet(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
+function roundPositionMap(raw, nodes) {
+  const ids = new Set((nodes || []).map((n) => n.id));
+  const out = {};
+  for (const [id, p] of Object.entries(raw || {})) {
+    if (!ids.has(id) || !isFinitePos(p)) continue;
+    out[id] = { x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 };
+  }
+  return out;
+}
+
+/** 调用磁斥重叠求解并兜底复算，返回严格满足 gap 的坐标表（不修改入参） */
+function resolveZeroOverlap(positions, sizes, options = {}) {
+  const gap = Number.isFinite(options.gap) ? options.gap : REPULSION_GAP;
+  const { gap: _g, ...rest } = options || {};
+  let current = positions || {};
+  let res = resolveCardOverlaps(current, sizes, { ...rest, gap }) || {};
+  let out = res.positions || current;
+  let movedIds = Array.isArray(res.movedIds) ? res.movedIds.slice() : [];
+  let remaining = Array.isArray(res.remainingOverlaps)
+    ? res.remainingOverlaps
+    : computeRectsOverlap(out, sizes, gap);
+  for (let extra = 0; extra < 2 && remaining.length > 0; extra += 1) {
+    res = resolveCardOverlaps(out, sizes, { ...rest, gap, maxIterations: 600 }) || {};
+    out = res.positions || out;
+    if (Array.isArray(res.movedIds)) {
+      for (const id of res.movedIds) if (!movedIds.includes(id)) movedIds.push(id);
+    }
+    remaining = Array.isArray(res.remainingOverlaps)
+      ? res.remainingOverlaps
+      : computeRectsOverlap(out, sizes, gap);
+  }
+  return { positions: out, movedIds, remainingOverlaps: remaining };
+}
+
 /** 画布状态与持久化中心：乐观更新、单飞保存队列、失败回滚、撤销重做、SSE 热同步 */
 export function useBoardStore() {
   // ---------- 基础界面状态 ----------
@@ -219,6 +268,8 @@ export function useBoardStore() {
   const [selection, setSelection] = useState(null);
   const [multiSelection, setMultiSelectionState] = useState([]);
   const [layoutSettling, setLayoutSettling] = useState(false);
+  const [repellingIds, setRepellingIds] = useState(() => new Set());
+  const [resistingIds, setResistingIds] = useState(() => new Set());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState('inspect');
   const [saving, setSaving] = useState('idle'); // idle | saving | saved | error
@@ -284,6 +335,7 @@ export function useBoardStore() {
   const sourceDirtyRef = useRef(false);
   const dragBaselineRef = useRef(null);
   const draggingRef = useRef(false);
+  const dragIdsRef = useRef([]);
   const bendBaselineRef = useRef(null);
   const bendingRef = useRef(false);
   const helloSeenRef = useRef(false);
@@ -300,7 +352,11 @@ export function useBoardStore() {
   const serverUiStateRef = useRef({ lastBoardId: null, recentBoardIds: [] });
   const uiStateWriteRef = useRef(Promise.resolve());
   const lastPersistedBoardIdRef = useRef(null);
-  const pendingPlacementRef = useRef(null);
+  const pendingPlacementRef = useRef(new Map());
+  const initialMeasureRef = useRef(null);
+  const repellingRef = useRef(new Set());
+  const resistingRef = useRef(new Set());
+  const repulsionFeedbackTimerRef = useRef(null);
   const followSeqRef = useRef(0);
   const layoutSettleTimerRef = useRef(null);
 
@@ -404,6 +460,46 @@ export function useBoardStore() {
     }, duration);
     toastTimersRef.current.set(id, timer);
     return id;
+  }
+
+  /** 磁斥反馈类名：被推开的卡短暂挂 is-repelling 走阻尼过渡，受力拖动卡短暂挂 is-resisting */
+  function setRepulsionFeedback(pushedIds = [], resisting = []) {
+    const nextP = new Set((pushedIds || []).filter(Boolean));
+    const nextR = new Set((resisting || []).filter(Boolean));
+    if (!sameIdSet(repellingRef.current, nextP)) {
+      repellingRef.current = nextP;
+      if (aliveRef.current) setRepellingIds(nextP);
+    }
+    if (!sameIdSet(resistingRef.current, nextR)) {
+      resistingRef.current = nextR;
+      if (aliveRef.current) setResistingIds(nextR);
+    }
+    if (!nextP.size && !nextR.size) return;
+    if (repulsionFeedbackTimerRef.current) clearTimeout(repulsionFeedbackTimerRef.current);
+    repulsionFeedbackTimerRef.current = setTimeout(() => {
+      repulsionFeedbackTimerRef.current = null;
+      repellingRef.current = new Set();
+      resistingRef.current = new Set();
+      if (aliveRef.current) {
+        setRepellingIds(new Set());
+        setResistingIds(new Set());
+      }
+    }, 320);
+  }
+
+  function clearRepulsionFeedback() {
+    if (repulsionFeedbackTimerRef.current) {
+      clearTimeout(repulsionFeedbackTimerRef.current);
+      repulsionFeedbackTimerRef.current = null;
+    }
+    if (repellingRef.current.size) {
+      repellingRef.current = new Set();
+      if (aliveRef.current) setRepellingIds(new Set());
+    }
+    if (resistingRef.current.size) {
+      resistingRef.current = new Set();
+      if (aliveRef.current) setResistingIds(new Set());
+    }
   }
 
   // ---------- 统一状态同步（同步更新 ref + React 状态） ----------
@@ -1263,6 +1359,11 @@ export function useBoardStore() {
     setLoadError(null);
     draggingRef.current = false;
     dragBaselineRef.current = null;
+    dragIdsRef.current = [];
+    pendingPlacementRef.current.clear();
+    clearRepulsionFeedback();
+    if (initialMeasureRef.current?.timer) clearTimeout(initialMeasureRef.current.timer);
+    initialMeasureRef.current = null;
     const s = saveRef.current;
     clearSaveTimer(s);
     resetSavePending(s);
@@ -1343,6 +1444,24 @@ export function useBoardStore() {
       persistLastBoard(board.id);
       draggingRef.current = false;
       dragBaselineRef.current = null;
+      dragIdsRef.current = [];
+      pendingPlacementRef.current.clear();
+      clearRepulsionFeedback();
+      if (initialMeasureRef.current?.timer) clearTimeout(initialMeasureRef.current.timer);
+      initialMeasureRef.current = null;
+      if (nextDoc.nodes.length > 0) {
+        const boardId = board.id;
+        initialMeasureRef.current = {
+          boardId,
+          expectedIds: new Set(nextDoc.nodes.map((n) => n.id)),
+          received: new Map(),
+          done: false,
+          timer: setTimeout(() => {
+            const recNow = initialMeasureRef.current;
+            if (recNow && recNow.boardId === boardId && !recNow.done) finishInitialMeasureCheck(true);
+          }, 300),
+        };
+      }
       bendingRef.current = false;
       bendBaselineRef.current = null;
       setLoadError(null);
@@ -1950,12 +2069,16 @@ export function useBoardStore() {
       sizes,
       mode,
       direction: layoutDirRef.current,
+      overlapGap: REPULSION_GAP,
     });
     if (!plan || !plan.changedIds.length) return false;
+    const resolved = resolveZeroOverlap(plan.positions, sizes, { gap: REPULSION_GAP });
+    const nextPositions = roundPositionMap(resolved.positions, lr.doc.nodes);
     pushPast(snapshotNow());
-    syncState({ positions: plan.positions });
+    syncState({ positions: nextPositions });
     scheduleSave({ positions: true, delay: 80 });
     pulseLayoutSettle();
+    setRepulsionFeedback(resolved.movedIds, []);
     return true;
   }
 
@@ -2288,52 +2411,124 @@ export function useBoardStore() {
     raf(() => raf(() => setTimeout(run, 24)));
   }
 
-  /** 新卡 DOM 实测尺寸回传后的二段校正：若真实尺寸引发新碰撞则静默校正坐标 */
-  function notifyNodeMeasured(nodeId, dims) {
-    const pending = pendingPlacementRef.current;
-    if (!pending || pending.nodeId !== nodeId || pending.corrected) return;
-    if (!dims || !(dims.width > 0) || !(dims.height > 0)) return;
-    if (Date.now() - pending.createdAt > 1800) {
-      pendingPlacementRef.current = null;
-      return;
+  function positionsDiffers(a, b, nodes) {
+    for (const n of nodes || []) {
+      const pa = a?.[n.id];
+      const pb = b?.[n.id];
+      if (!pa && !pb) continue;
+      if (!pa || !pb) return true;
+      if (Math.abs(pa.x - pb.x) > 0.01 || Math.abs(pa.y - pb.y) > 0.01) return true;
     }
-    if (draggingRef.current) return;
+    return false;
+  }
+
+  /** 首轮 DOM 实测完成后的旧板重叠检查：有真实重叠才弹开、记撤销快照并提示，未重叠卡片保持原位 */
+  function finishInitialMeasureCheck(force = false) {
+    const rec = initialMeasureRef.current;
+    if (!rec || rec.done) return false;
     const lr = liveRef.current;
-    const curPos = lr.positions[nodeId];
-    if (!curPos || Math.abs(curPos.x - pending.placedPosition.x) > 1 || Math.abs(curPos.y - pending.placedPosition.y) > 1) {
-      pendingPlacementRef.current = null;
-      return;
+    if (!lr.doc.id || lr.doc.id !== rec.boardId) {
+      if (rec.timer) clearTimeout(rec.timer);
+      initialMeasureRef.current = null;
+      return false;
     }
-    pending.corrected = true;
+    if (!force && rec.received.size < rec.expectedIds.size) return false;
+    rec.done = true;
+    if (rec.timer) {
+      clearTimeout(rec.timer);
+      rec.timer = null;
+    }
     const sizes = currentSizesMap(lr.doc.nodes);
-    const sourceRect = pending.sourceId ? rectForNode(pending.sourceId, lr.positions, sizes) : null;
-    const others = livePositionsFor(lr.doc.nodes, lr.positions);
-    delete others[nodeId];
-    const placement = settleNewNodePlacement({
-      sourceRect,
-      newNode: { id: nodeId, width: dims.width, height: dims.height },
-      positions: others,
-      sizes,
-      direction: pending.direction,
-      mode: pending.mode,
-      preferred: pending.preferred || null,
-      sourceId: pending.sourceId,
-    });
-    const nextPositions = { ...lr.positions, ...placement.displaced, [nodeId]: placement.newPosition };
-    let changed = false;
-    for (const [id, pos] of Object.entries(nextPositions)) {
-      const old = lr.positions[id];
-      if (!old || Math.abs(old.x - pos.x) > 0.5 || Math.abs(old.y - pos.y) > 0.5) {
-        changed = true;
-        break;
-      }
+    for (const [id, dims] of rec.received.entries()) sizes[id] = { width: dims.width, height: dims.height };
+    const pos = livePositionsFor(lr.doc.nodes, lr.positions);
+    const trueOverlaps = computeRectsOverlap(pos, sizes, 0);
+    initialMeasureRef.current = null;
+    if (!trueOverlaps.length) return false;
+    const baseSnap = snapshotNow();
+    const resolved = resolveZeroOverlap(pos, sizes, { gap: REPULSION_GAP });
+    const nextPositions = roundPositionMap(resolved.positions, lr.doc.nodes);
+    if (!positionsDiffers(lr.positions, nextPositions, lr.doc.nodes)) return false;
+    pushPast(baseSnap);
+    syncState({ positions: nextPositions });
+    scheduleSave({ positions: true, delay: 180 });
+    setRepulsionFeedback(resolved.movedIds, []);
+    pushToast('info', `检测到 ${trueOverlaps.length} 处卡片重叠，已自动弹开，可按 ⌘Z 还原`, 4600);
+    return true;
+  }
+
+  /**
+   * DOM 实测尺寸回传：
+   * - 首轮加载：收集整板实测尺寸后统一做旧板重叠检查；
+   * - 新卡落位：按实测尺寸做二段校正（pendingPlacementRef Map，支持连续新增多张、不再过期）；
+   * - 内容变高 / 切换形态：以该卡为锚点把邻居推开至零重叠，输入焦点不受影响。
+   */
+  function notifyNodeMeasured(nodeId, dims) {
+    if (!dims || !(dims.width > 0) || !(dims.height > 0)) return false;
+    const lr = liveRef.current;
+    if (!lr.doc.nodes.some((n) => n.id === nodeId)) {
+      pendingPlacementRef.current.delete(nodeId);
+      return false;
     }
-    if (changed) {
+    const rec = initialMeasureRef.current;
+    if (
+      rec &&
+      !rec.done &&
+      rec.boardId === lr.doc.id &&
+      rec.expectedIds.has(nodeId) &&
+      !pendingPlacementRef.current.has(nodeId)
+    ) {
+      rec.received.set(nodeId, { width: dims.width, height: dims.height });
+      if (rec.received.size >= rec.expectedIds.size) return finishInitialMeasureCheck(true);
+      return false;
+    }
+    if (draggingRef.current) return false;
+    const sizes = currentSizesMap(lr.doc.nodes);
+    sizes[nodeId] = { width: dims.width, height: dims.height };
+
+    const pending = pendingPlacementRef.current.get(nodeId);
+    if (pending) {
+      pendingPlacementRef.current.delete(nodeId);
+      if (!lr.positions[nodeId]) return false;
+      const sourceRect = pending.sourceId ? rectForNode(pending.sourceId, lr.positions, sizes) : null;
+      const others = livePositionsFor(lr.doc.nodes, lr.positions);
+      delete others[nodeId];
+      const placement = settleNewNodePlacement({
+        sourceRect,
+        newNode: { id: nodeId, width: dims.width, height: dims.height },
+        positions: others,
+        sizes,
+        direction: pending.direction,
+        mode: pending.mode,
+        preferred: pending.preferred || null,
+        sourceId: pending.sourceId,
+      });
+      let nextPositions = { ...lr.positions, ...placement.displaced, [nodeId]: placement.newPosition };
+      const resolved = resolveZeroOverlap(nextPositions, sizes, {
+        gap: REPULSION_GAP,
+        anchorIds: [nodeId],
+      });
+      nextPositions = roundPositionMap(resolved.positions, lr.doc.nodes);
+      if (!positionsDiffers(lr.positions, nextPositions, lr.doc.nodes)) return false;
       syncState({ positions: nextPositions });
       scheduleSave({ positions: true, delay: 120 });
-      pending.placedPosition = placement.newPosition;
       scheduleGentleFollow(nodeId, pending.sourceId);
+      setRepulsionFeedback([...Object.keys(placement.displaced || {}), ...(resolved.movedIds || [])], []);
+      return true;
     }
+
+    const pos = livePositionsFor(lr.doc.nodes, lr.positions);
+    const touched = computeRectsOverlap(pos, sizes, 0).filter((o) => o.a === nodeId || o.b === nodeId);
+    if (!touched.length) return false;
+    const resolved = resolveZeroOverlap(pos, sizes, {
+      gap: REPULSION_GAP,
+      anchorIds: [nodeId],
+    });
+    const nextPositions = roundPositionMap(resolved.positions, lr.doc.nodes);
+    if (!positionsDiffers(lr.positions, nextPositions, lr.doc.nodes)) return false;
+    syncState({ positions: nextPositions });
+    scheduleSave({ positions: true, delay: 140 });
+    setRepulsionFeedback(resolved.movedIds, []);
+    return true;
   }
 
   /** 为即将新增的卡片计算贴身落位与级联排挤 */
@@ -2359,17 +2554,20 @@ export function useBoardStore() {
     pushPast(snapshotNow());
     const edges = addedEdges === null ? lr.doc.edges : [...lr.doc.edges, ...addedEdges];
     const nextDoc = { ...lr.doc, nodes: [...lr.doc.nodes, node], edges };
-    const nextPositions = { ...lr.positions, ...placement.displaced, [id]: placement.newPosition };
-    pendingPlacementRef.current = {
+    const own = estimateNodeSize(node);
+    const sizes = currentSizesMap(lr.doc.nodes);
+    sizes[id] = own;
+    let nextPositions = { ...lr.positions, ...placement.displaced, [id]: placement.newPosition };
+    const resolved = resolveZeroOverlap(nextPositions, sizes, { gap: REPULSION_GAP, anchorIds: [id] });
+    nextPositions = roundPositionMap(resolved.positions, nextDoc.nodes);
+    pendingPlacementRef.current.set(id, {
       nodeId: id,
       sourceId,
       mode,
       direction,
       preferred,
-      placedPosition: placement.newPosition,
-      createdAt: Date.now(),
-      corrected: false,
-    };
+      placedPosition: nextPositions[id] || placement.newPosition,
+    });
     syncState({
       doc: nextDoc,
       positions: nextPositions,
@@ -2380,6 +2578,7 @@ export function useBoardStore() {
     });
     scheduleSave({ semantic: true, delay: 120 });
     scheduleGentleFollow(id, sourceId);
+    if (resolved.movedIds && resolved.movedIds.length) setRepulsionFeedback(resolved.movedIds, []);
     return id;
   }
 
@@ -2602,36 +2801,132 @@ export function useBoardStore() {
   }
 
   // ---------- 拖拽 / 坐标 / 视口 / 自动排版 ----------
-  function applyPositionChanges(changes) {
+  function applyPositionChanges(changes, opts = {}) {
     const lr = liveRef.current;
-    if (!lr.doc.id) return;
-    const nextPositions = applyPositionChangesPure(lr.positions, changes);
+    if (!lr.doc.id) return null;
+    const valid = [];
+    for (const c of changes || []) {
+      if (!c || c.type !== 'position' || !c.position || !isFinitePos(c.position)) continue;
+      valid.push(c);
+    }
+    if (!valid.length) return null;
+    const dragged = draggingRef.current
+      ? dragIdsRef.current.filter((id) => lr.doc.nodes.some((n) => n.id === id))
+      : [];
+    if (dragged.length) {
+      const draggedSet = new Set(dragged);
+      const base = livePositionsFor(lr.doc.nodes, lr.positions);
+      const targets = {};
+      for (const c of valid) {
+        const p = { x: c.position.x, y: c.position.y };
+        if (draggedSet.has(c.id)) targets[c.id] = p;
+        else base[c.id] = p;
+      }
+      for (const id of dragged) {
+        if (!targets[id] && base[id]) targets[id] = base[id];
+      }
+      if (targets[dragged[0]]) {
+        const sizes = currentSizesMap(lr.doc.nodes);
+        const result = applyDragRepulsion(base, sizes, dragged, targets, {
+          gap: REPULSION_GAP,
+          range: REPULSION_RANGE,
+        });
+        const outPositions = result && result.positions ? result.positions : base;
+        const outChanges = Object.keys(outPositions).map((id) => ({
+          type: 'position',
+          id,
+          position: outPositions[id],
+        }));
+        const nextPositions = applyPositionChangesPure(lr.positions, outChanges);
+        if (nextPositions) syncState({ positions: nextPositions });
+        const pushedIds = Array.isArray(result?.pushedIds)
+          ? result.pushedIds.filter((id) => id !== undefined && !draggedSet.has(id))
+          : [];
+        const resistedIds = Array.isArray(result?.resistedIds)
+          ? result.resistedIds.filter((id) => draggedSet.has(id))
+          : [];
+        if (pushedIds.length || resistedIds.length) {
+          setRepulsionFeedback(pushedIds, dragged);
+        }
+        return {
+          positions: nextPositions || lr.positions,
+          pushedIds,
+          resistedIds,
+        };
+      }
+    }
+    const nextPositions = applyPositionChangesPure(lr.positions, valid);
     if (nextPositions) syncState({ positions: nextPositions });
+    return nextPositions ? { positions: nextPositions, pushedIds: [], resistedIds: [] } : null;
   }
 
-  function handleNodeDragStart() {
+  function handleNodeDragStart(opts = {}) {
     draggingRef.current = true;
     dragBaselineRef.current = snapshotNow();
+    const raw = Array.isArray(opts?.draggedIds)
+      ? opts.draggedIds
+      : opts?.nodeId
+        ? [opts.nodeId]
+        : [];
+    const seen = new Set();
+    dragIdsRef.current = raw.filter((id) => {
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    pendingPlacementRef.current.clear();
+    if (initialMeasureRef.current) {
+      if (initialMeasureRef.current.timer) clearTimeout(initialMeasureRef.current.timer);
+      initialMeasureRef.current = null;
+    }
   }
 
-  function handleNodeDragStop() {
+  function handleNodeDragStop(opts = {}) {
+    const lr = liveRef.current;
+    const draggedRaw =
+      Array.isArray(opts?.draggedIds) && opts.draggedIds.length ? opts.draggedIds : dragIdsRef.current || [];
+    const dragged = draggedRaw.filter((id) => lr.doc.nodes.some((n) => n.id === id));
     draggingRef.current = false;
+    dragIdsRef.current = [];
     const base = dragBaselineRef.current;
     dragBaselineRef.current = null;
     if (!base) {
       setTimeout(() => maybeApplyPendingExternal(), 0);
-      return;
+      return false;
     }
-    const lr = liveRef.current;
-    const nowPositions = prunePositions(lr.positions, lr.doc.nodes);
+    if (!lr.doc.id) {
+      setTimeout(() => maybeApplyPendingExternal(), 0);
+      return false;
+    }
+    if (dragged.length) {
+      const sizes = currentSizesMap(lr.doc.nodes);
+      const cur = livePositionsFor(lr.doc.nodes, lr.positions);
+      const settled = settleDragRelease(cur, sizes, dragged, { gap: REPULSION_GAP });
+      let out = settled && settled.positions ? settled.positions : cur;
+      let rounded = roundPositionMap(out, lr.doc.nodes);
+      let movedIds = Array.isArray(settled?.movedIds) ? settled.movedIds.slice() : [];
+      const remaining = computeRectsOverlap(rounded, sizes, REPULSION_GAP);
+      if (remaining.length) {
+        const resolved = resolveZeroOverlap(rounded, sizes, { gap: REPULSION_GAP, anchorIds: dragged });
+        out = resolved.positions;
+        rounded = roundPositionMap(out, lr.doc.nodes);
+        for (const id of resolved.movedIds || []) if (!movedIds.includes(id)) movedIds.push(id);
+      }
+      if (positionsDiffers(lr.positions, rounded, lr.doc.nodes)) {
+        syncState({ positions: rounded });
+      }
+      if (movedIds.length) setRepulsionFeedback(movedIds, []);
+    }
+    const nowPositions = prunePositions(liveRef.current.positions, lr.doc.nodes);
     if (samePositionMap(base.positions, nowPositions)) {
       setTimeout(() => maybeApplyPendingExternal(), 0);
-      return;
+      return false;
     }
     pushPast(base);
     scheduleSave({ positions: true, delay: 80 });
     // 拖拽期间被推迟的外部更新，到此才允许应用（并会重置撤销栈，避免撤销回退外部内容）
     setTimeout(() => maybeApplyPendingExternal(), 0);
+    return true;
   }
 
   function recordViewport(vp) {
@@ -2746,11 +3041,15 @@ export function useBoardStore() {
       pushToast('info', '当前没有卡片可以排版', 2200);
       return;
     }
-    const nextPositions = computeDagreLayout(lr.doc.nodes, lr.doc.edges, dir);
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const rawPositions = computeDagreLayout(lr.doc.nodes, lr.doc.edges, dir, sizes);
+    const resolved = resolveZeroOverlap(rawPositions, sizes, { gap: REPULSION_GAP });
+    const nextPositions = roundPositionMap(resolved.positions, lr.doc.nodes);
     pushPast(snapshotNow());
     syncState({ positions: nextPositions });
     scheduleSave({ positions: true, delay: 100 });
     requestFit({ duration: 280 });
+    pulseLayoutSettle();
     pushToast('info', dir === 'LR' ? '已按「左 → 右」自动排版' : '已按「上 → 下」自动排版', 2200);
   }
 
@@ -2763,12 +3062,16 @@ export function useBoardStore() {
       return false;
     }
     const direction = layoutDirRef.current === 'TB' ? 'TB' : 'LR';
-    const { positions: nextPositions } = computeTidyLayout(lr.doc.nodes, lr.doc.edges, { direction });
-    if (!nextPositions || !Object.keys(nextPositions).length) return false;
+    const sizes = currentSizesMap(lr.doc.nodes);
+    const { positions: rawPositions } = computeTidyLayout(lr.doc.nodes, lr.doc.edges, { direction, sizes });
+    if (!rawPositions || !Object.keys(rawPositions).length) return false;
+    const resolved = resolveZeroOverlap(rawPositions, sizes, { gap: REPULSION_GAP });
+    const nextPositions = roundPositionMap(resolved.positions, lr.doc.nodes);
     pushPast(snapshotNow());
     syncState({ positions: nextPositions });
     scheduleSave({ positions: true, delay: 100 });
     requestFit({ duration: 280 });
+    pulseLayoutSettle();
     pushToast('info', `已一键整理（${direction === 'LR' ? '左 → 右' : '上 → 下'}）`, 2400);
     return true;
   }
@@ -2926,6 +3229,8 @@ export function useBoardStore() {
       if (boardsRefreshTimerRef.current) clearTimeout(boardsRefreshTimerRef.current);
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
       if (shutdownTimerRef.current) clearTimeout(shutdownTimerRef.current);
+      if (repulsionFeedbackTimerRef.current) clearTimeout(repulsionFeedbackTimerRef.current);
+      if (initialMeasureRef.current?.timer) clearTimeout(initialMeasureRef.current.timer);
       for (const timer of toastTimersRef.current.values()) clearTimeout(timer);
       toastTimersRef.current.clear();
     };
@@ -2960,6 +3265,8 @@ export function useBoardStore() {
     selection,
     multiSelection,
     layoutSettling,
+    repellingIds,
+    resistingIds,
     // 协作与同步状态
     connected,
     boardsDir,

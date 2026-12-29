@@ -1353,14 +1353,30 @@ export async function exportCanvasImage({ format, fileName, root } = {}) {
   const flowEl =
     (root && typeof root.querySelector === 'function' ? root : document).querySelector?.('.react-flow') ||
     document.querySelector('.react-flow');
+  const transientNodes = [];
   try {
-    // 导出期间临时摘掉局部聚焦、搜索高亮、悬停与脉冲等纯视图态的视觉覆盖，只输出静态图纸
-    if (flowEl) flowEl.classList.add('is-export-static');
+    // 导出期间临时摘掉局部聚焦、搜索高亮、悬停与脉冲等纯视图态的视觉覆盖，只输出静态图纸；
+    // 磁斥的 is-repelling / is-resisting 也是拖动瞬时态，导出采样时一并摘除并在结束后还原
+    if (flowEl) {
+      flowEl.classList.add('is-export-static');
+      for (const el of flowEl.querySelectorAll('.react-flow__node.is-repelling, .react-flow__node.is-resisting')) {
+        transientNodes.push({
+          el,
+          repelling: el.classList.contains('is-repelling'),
+          resisting: el.classList.contains('is-resisting'),
+        });
+        el.classList.remove('is-repelling', 'is-resisting');
+      }
+    }
     snapshot = collectSnapshot(root);
   } catch (err) {
     throw new Error(friendlyMessage(err));
   } finally {
     if (flowEl) flowEl.classList.remove('is-export-static');
+    for (const item of transientNodes) {
+      if (item.repelling) item.el.classList.add('is-repelling');
+      if (item.resisting) item.el.classList.add('is-resisting');
+    }
   }
 
   const filename = `${id}.${kind}`;
