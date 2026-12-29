@@ -201,7 +201,7 @@ kbd {
 /* 连线主体：克制贝塞尔曲线 + 悬停加墨 + 选中主色聚焦 */
 .react-flow__edge-path.arch-edge-path {
   stroke: var(--edge);
-  stroke-width: 1.75;
+  stroke-width: 1.6;
   stroke-linecap: round;
   fill: none;
   transition:
@@ -213,12 +213,12 @@ kbd {
 .react-flow__edge:hover .react-flow__edge-path.arch-edge-path:not(.is-selected),
 .react-flow__edge-path.arch-edge-path.is-hovered:not(.is-selected) {
   stroke: var(--edge-hover);
-  stroke-width: 2.05;
+  stroke-width: 1.95;
 }
 
 .react-flow__edge-path.arch-edge-path.is-selected {
   stroke: var(--edge-active);
-  stroke-width: 2.4;
+  stroke-width: 2.5;
 }
 
 /* 无向连线悬停/选中：不跑方向流光，只做纯净描边加亮与柔光 */
@@ -232,7 +232,7 @@ kbd {
 .arch-edge-arrow {
   fill: none;
   stroke: var(--edge);
-  stroke-width: 1.75;
+  stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
@@ -244,17 +244,21 @@ kbd {
 .react-flow__edge:hover .arch-edge-arrow:not(.is-selected),
 .arch-edge-arrow.is-hovered:not(.is-selected) {
   stroke: var(--edge-hover);
-  stroke-width: 2.05;
+  stroke-width: 1.95;
 }
 
 .arch-edge-arrow.is-selected {
   stroke: var(--edge-active);
-  stroke-width: 2.4;
+  stroke-width: 2.5;
 }
 
 .react-flow__edge.is-selected .arch-edge-arrow,
 .react-flow__edge.is-selected .react-flow__edge-path.arch-edge-path {
   stroke: var(--edge-active);
+}
+
+.react-flow__edge.is-selected .react-flow__edge-path.arch-edge-path {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--edge-active) 30%, transparent));
 }
 
 /* 连线微流光：默认静止；仅悬停/选中呈现方向流光（主路径极淡 0.26 静态沉默） */

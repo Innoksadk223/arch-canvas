@@ -9,8 +9,8 @@
 
 :root {
   /* 字体：系统中文黑体 + 表格等宽数字，等宽仅用于编号、路径与源码 */
-  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
-    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   /* 尺寸与非对称节奏（保持卡片宽度与预设/dagre 排布基线一致，不挤压连线通道） */
@@ -58,9 +58,9 @@
   --bg-canvas: #f3efe6;
   --bg-canvas-grain: radial-gradient(120% 90% at 18% 8%, rgba(255, 252, 246, 0.55), transparent 58%),
     radial-gradient(100% 80% at 86% 92%, rgba(214, 203, 184, 0.34), transparent 62%);
-  --bg-dot: rgba(48, 43, 35, 0.145);
-  --bg-grid: rgba(48, 43, 35, 0.085);
-  --bg-cross: rgba(48, 43, 35, 0.2);
+  --bg-dot: rgba(48, 43, 35, 0.105);
+  --bg-grid: rgba(48, 43, 35, 0.062);
+  --bg-cross: rgba(48, 43, 35, 0.145);
   --surface-card: #fcfaf5;
   --surface-card-hover: #fffefb;
   --surface-chrome: rgba(252, 250, 245, 0.86);
@@ -94,7 +94,7 @@
   --danger-soft: rgba(173, 67, 46, 0.115);
   --on-danger: #fcfaf5;
 
-  --edge: rgba(45, 41, 34, 0.31);
+  --edge: rgba(45, 41, 34, 0.24);
   --edge-hover: rgba(45, 41, 34, 0.56);
   --edge-active: #2c5f5d;
   --edge-flow: rgba(44, 95, 93, 0.52);
@@ -112,8 +112,8 @@
 
   --backdrop: rgba(31, 29, 25, 0.24);
   --focus-ring: 0 0 0 3px rgba(44, 95, 93, 0.2);
-  --radius-card: 12px;
-  --radius-chrome: 14px;
+  --radius-card: 16px;
+  --radius-chrome: 16px;
   --card-border-w: 1px;
 
   /* 6 种卡片形态专属材质（低饱和，无霓虹渐变 / 无单侧彩条） */
@@ -191,9 +191,9 @@
   --bg-canvas: #edf0f4;
   --bg-canvas-grain: radial-gradient(110% 85% at 15% 10%, rgba(255, 255, 255, 0.72), transparent 56%),
     radial-gradient(95% 85% at 88% 90%, rgba(196, 206, 220, 0.34), transparent 62%);
-  --bg-dot: rgba(24, 36, 52, 0.13);
-  --bg-grid: rgba(24, 36, 52, 0.075);
-  --bg-cross: rgba(24, 36, 52, 0.18);
+  --bg-dot: rgba(24, 36, 52, 0.095);
+  --bg-grid: rgba(24, 36, 52, 0.055);
+  --bg-cross: rgba(24, 36, 52, 0.13);
   --surface-card: #ffffff;
   --surface-card-hover: #ffffff;
   --surface-chrome: rgba(248, 250, 252, 0.85);
@@ -227,7 +227,7 @@
   --danger-soft: rgba(178, 58, 72, 0.105);
   --on-danger: #ffffff;
 
-  --edge: rgba(18, 28, 44, 0.26);
+  --edge: rgba(18, 28, 44, 0.21);
   --edge-hover: rgba(18, 28, 44, 0.5);
   --edge-active: #2b59c3;
   --edge-flow: rgba(43, 89, 195, 0.5);
@@ -244,8 +244,8 @@
 
   --backdrop: rgba(17, 24, 36, 0.22);
   --focus-ring: 0 0 0 3px rgba(43, 89, 195, 0.2);
-  --radius-card: 15px;
-  --radius-chrome: 15px;
+  --radius-card: 16px;
+  --radius-chrome: 16px;
   --card-border-w: 1px;
 
   /* 6 种卡片形态专属材质（雾铝主题下仍保持克制的暖纸 / 琥珀对比） */
@@ -303,9 +303,9 @@
   --bg-canvas: #16181c;
   --bg-canvas-grain: radial-gradient(95% 75% at 22% 12%, rgba(199, 154, 91, 0.055), transparent 60%),
     radial-gradient(90% 80% at 84% 88%, rgba(10, 12, 16, 0.55), transparent 65%);
-  --bg-dot: rgba(235, 231, 222, 0.095);
-  --bg-grid: rgba(235, 231, 222, 0.06);
-  --bg-cross: rgba(235, 231, 222, 0.15);
+  --bg-dot: rgba(235, 231, 222, 0.07);
+  --bg-grid: rgba(235, 231, 222, 0.045);
+  --bg-cross: rgba(235, 231, 222, 0.105);
   --surface-card: #1f2228;
   --surface-card-hover: #252930;
   --surface-chrome: rgba(27, 30, 36, 0.86);
@@ -339,7 +339,7 @@
   --danger-soft: rgba(221, 123, 108, 0.16);
   --on-danger: #1a1210;
 
-  --edge: rgba(236, 233, 226, 0.26);
+  --edge: rgba(236, 233, 226, 0.22);
   --edge-hover: rgba(236, 233, 226, 0.52);
   --edge-active: #c99c5d;
   --edge-flow: rgba(201, 156, 93, 0.62);
@@ -356,8 +356,8 @@
 
   --backdrop: rgba(8, 10, 14, 0.58);
   --focus-ring: 0 0 0 3px rgba(201, 156, 93, 0.26);
-  --radius-card: 12px;
-  --radius-chrome: 14px;
+  --radius-card: 16px;
+  --radius-chrome: 16px;
   --card-border-w: 1px;
 
   /* 6 种卡片形态专属材质（夜灯主题：暖炭纸笺 / 暗琥珀双线，低饱和不刺眼） */
