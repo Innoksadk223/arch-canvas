@@ -3338,6 +3338,13 @@
   box-shadow: 0 8px 22px -8px var(--accent-soft-strong), var(--shadow-xs);
 }
 
+/* 「复制给 AI」：与右簇邻居同一 chrome 图标按钮，悬停时给一层克制的 accent 着色提示 */
+.ai-btn.copy-ai-btn:not(:disabled):hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-strong);
+  color: var(--accent);
+}
+
 @keyframes breathe {
   0%,
   100% {

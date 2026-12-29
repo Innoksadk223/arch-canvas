@@ -16,6 +16,7 @@ import { isEditableTarget } from '../utils/dom.js';
 import { FIT_PADDING } from '../utils/viewport.js';
 import { setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
 import { computeBoardLabelLayout } from '../utils/labelLayout.js';
+import { computePortFanout } from '../utils/portFanout.js';
 import { estimateNodeSize } from '../utils/cardTypes.js';
 import { getCanvasBgConfig, useCanvasBg } from '../utils/canvasBackground.js';
 import {
@@ -149,6 +150,12 @@ function sameBend(a, b) {
   if (a === b) return true;
   if (!a || !b) return false;
   return a.dx === b.dx && a.dy === b.dy;
+}
+
+function samePortOffsets(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.sourceOffset === b.sourceOffset && a.targetOffset === b.targetOffset;
 }
 
 /**
@@ -698,15 +705,27 @@ export default function Canvas({ store }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.nodes, positions, layoutDir, selectedNodeId, multiSelection, marqueePreviewIds, highlightIds, resolvedMode, openMenuNodeId, focusScope, searchHitNodeId, repellingIds, resistingIds, dimsVersion]);
 
+  // 实测/估算卡片尺寸：标签避让与端口扇出共用同一份
+  const nodeSizes = useMemo(() => {
+    const sizes = {};
+    for (const n of doc.nodes) {
+      const m = measuredRef.current.get(n.id);
+      if (m && m.width > 0 && m.height > 0) sizes[n.id] = { width: m.width, height: m.height };
+      else sizes[n.id] = estimateNodeSize(n);
+    }
+    return sizes;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.nodes, dimsVersion]);
+
+  // 多边汇聚到同一卡片时沿卡片边轴错开端口锚点；孤立端点/单条连线偏移严格为 0
+  const portOffsets = useMemo(
+    () => computePortFanout(doc.nodes, doc.edges, { layoutDir, positions, nodeSizes }),
+    [doc.nodes, doc.edges, layoutDir, positions, nodeSizes],
+  );
+
   // 关系标签全局自动避让：所有可见胶囊（含汇合组共用胶囊 / 编辑态输入框）在同一轮确定性求解中落位，
   // 两两不重叠；节点拖动、连线弯折、增删边、改标签、实测尺寸变化都会触发重排。
   const labelLayout = useMemo(() => {
-    const nodeSizes = {};
-    for (const n of doc.nodes) {
-      const m = measuredRef.current.get(n.id);
-      if (m && m.width > 0 && m.height > 0) nodeSizes[n.id] = { width: m.width, height: m.height };
-      else nodeSizes[n.id] = estimateNodeSize(n);
-    }
     return computeBoardLabelLayout({
       edges: doc.edges,
       nodes: doc.nodes,
@@ -717,9 +736,10 @@ export default function Canvas({ store }) {
       selection: selectedEdgeId ? { type: 'edge', id: selectedEdgeId } : null,
       editingEdgeId,
       pillSizes,
+      portFanout: portOffsets,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.nodes, doc.edges, positions, layoutDir, edgeBends, selectedEdgeId, editingEdgeId, pillSizes, dimsVersion]);
+  }, [doc.nodes, doc.edges, positions, layoutDir, edgeBends, selectedEdgeId, editingEdgeId, pillSizes, dimsVersion, portOffsets]);
 
   const rfEdgeCacheRef = useRef(new Map());
   const rfEdgesPrevRef = useRef(null);
@@ -741,6 +761,7 @@ export default function Canvas({ store }) {
       const isSelected = selectedEdgeId === e.id;
       const isEditing = editingEdgeId === e.id;
       const bend = (edgeBends && edgeBends[e.id]) || null;
+      const offsets = Object.prototype.hasOwnProperty.call(portOffsets, e.id) ? portOffsets[e.id] : null;
       const focusRole = focusRoleForEdge(e.id);
       const isSearchHit = searchHitEdgeId === e.id;
       const edgeClassName =
@@ -762,6 +783,7 @@ export default function Canvas({ store }) {
         cached.data.isSearchHit === isSearchHit &&
         cached.className === edgeClassName &&
         sameBend(cached.data.bend, bend) &&
+        samePortOffsets(cached.data.portOffsets, offsets) &&
         samePillMeta(cached.data.pillMeta, meta) &&
         samePlacement(cached.data.placement, placement) &&
         cached.data.isPanMode === isPanMode
@@ -784,6 +806,7 @@ export default function Canvas({ store }) {
           onCommitLabel: handlers.onCommitLabel,
           onCancelEdit: handlers.onCancelEditEdge,
           bend,
+          portOffsets: offsets,
           pillMeta: meta,
           placement,
           isPanMode,
@@ -823,7 +846,7 @@ export default function Canvas({ store }) {
     rfEdgesPrevRef.current = out;
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc.edges, selectedEdgeId, editingEdgeId, labelLayout, edgeBends, isPanMode, focusScope, searchHitEdgeId]);
+  }, [doc.edges, selectedEdgeId, editingEdgeId, labelLayout, edgeBends, portOffsets, isPanMode, focusScope, searchHitEdgeId]);
 
   // 切方案/载入时应用视图：优先恢复保存的视口；没有视口时自动适应画面
   useEffect(() => {

@@ -57,12 +57,19 @@ export default function ArchEdge({
     onPillSize,
     focusRole = null,
     isSearchHit = false,
+    portOffsets = null,
   } = data;
   const allEdges = useEdges();
   const { screenToFlowPosition } = useReactFlow();
 
   const bendDx = bend && Number.isFinite(bend.dx) ? bend.dx : 0;
   const bendDy = bend && Number.isFinite(bend.dy) ? bend.dy : 0;
+  const portSourceOffset = portOffsets && Number.isFinite(portOffsets.sourceOffset) ? portOffsets.sourceOffset : 0;
+  const portTargetOffset = portOffsets && Number.isFinite(portOffsets.targetOffset) ? portOffsets.targetOffset : 0;
+  const resolvedPortOffsets =
+    portSourceOffset || portTargetOffset
+      ? { sourceOffset: portSourceOffset, targetOffset: portTargetOffset }
+      : null;
   const geom = useMemo(
     () =>
       computeEdgeGeometry({
@@ -73,8 +80,9 @@ export default function ArchEdge({
         sourcePosition,
         targetPosition,
         bend: bendDx || bendDy ? { dx: bendDx, dy: bendDy } : null,
+        portOffsets: resolvedPortOffsets,
       }),
-    [sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, bendDx, bendDy],
+    [sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, bendDx, bendDy, portSourceOffset, portTargetOffset],
   );
   const edgePath = geom.path;
   const edgeDir = direction === 'both' || direction === 'none' ? direction : 'forward';
@@ -270,6 +278,7 @@ export default function ArchEdge({
       t: d.t,
       x: flow.x,
       y: flow.y,
+      portOffsets: resolvedPortOffsets,
     });
     onBendPreview?.(id, nextBend);
   }

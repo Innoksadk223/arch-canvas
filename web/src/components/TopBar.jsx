@@ -888,13 +888,13 @@ export default function TopBar({ store }) {
 
         <button
           type="button"
-          className="ai-btn accent-btn ai-icon-btn"
+          className="ai-btn ai-icon-btn copy-ai-btn"
           aria-label="复制给 AI"
           disabled={!doc.id}
           onClick={() => copyArchMd()}
           title="复制给 AI"
         >
-          <CopyIcon size={14} />
+          <CopyIcon size={15} />
         </button>
 
         <button

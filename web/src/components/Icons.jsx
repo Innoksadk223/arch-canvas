@@ -56,8 +56,8 @@ export function MinusIcon({ size = 16, className = '' }) {
 export function CopyIcon({ size = 15, className = '' }) {
   return (
     <Svg size={size} className={className}>
-      <rect x="8.8" y="8.8" width="11" height="11" rx="2.4" />
-      <path d="M5.2 15.2V6.6a2 2 0 0 1 2-2h8.2" />
+      <rect x="8.2" y="8.2" width="11.8" height="11.8" rx="2.4" />
+      <path d="M15.8 8.2V6.4a2.4 2.4 0 0 0-2.4-2.4H6.4a2.4 2.4 0 0 0-2.4 2.4v7a2.4 2.4 0 0 0 2.4 2.4h1.8" />
     </Svg>
   );
 }
