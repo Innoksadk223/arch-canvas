@@ -16,32 +16,26 @@
   /* 尺寸与非对称节奏（保持卡片宽度与预设/dagre 排布基线一致，不挤压连线通道） */
   --node-width: 232px;
   --node-width-wide: 372px;
-  --node-height-est: 122px;
   --drawer-width: 344px;
   --topbar-offset: 16px;
   --topbar-side: 18px;
   --dock-bottom: 18px;
   --canvas-safe-top: 74px;
   --canvas-safe-bottom: 78px;
-  --panel-padding: 16px;
 
   /* 圆角阶梯 */
   --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-md: 10px;
   --radius-lg: 14px;
   --radius-pill: 999px;
 
   /* 动效时长与弹簧曲线（先声明 cubic-bezier 回退，现代浏览器由 @supports 升级为物理 linear() 弹簧） */
-  --dur-instant: 90ms;
   --dur-press: 80ms;
   --dur-switch: 180ms;
   --dur-fast: 150ms;
   --dur-base: 240ms;
   --dur-slow: 360ms;
-  --dur-slower: 520ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
   --ease-spring-soft: cubic-bezier(0.2, 1.08, 0.32, 1);
   --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -244,9 +238,6 @@
 
   --backdrop: rgba(17, 24, 36, 0.22);
   --focus-ring: 0 0 0 3px rgba(43, 89, 195, 0.2);
-  --radius-card: 16px;
-  --radius-chrome: 16px;
-  --card-border-w: 1px;
 
   /* 6 种卡片形态专属材质（雾铝主题下仍保持克制的暖纸 / 琥珀对比） */
   --idea-surface: #fbf8f1;
@@ -356,9 +347,6 @@
 
   --backdrop: rgba(8, 10, 14, 0.58);
   --focus-ring: 0 0 0 3px rgba(201, 156, 93, 0.26);
-  --radius-card: 16px;
-  --radius-chrome: 16px;
-  --card-border-w: 1px;
 
   /* 6 种卡片形态专属材质（夜灯主题：暖炭纸笺 / 暗琥珀双线，低饱和不刺眼） */
   --idea-surface: #24221f;

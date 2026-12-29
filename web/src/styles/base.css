@@ -1,6 +1,6 @@
 /* ==========================================================================
-   基础重置、浏览器原生表面定制与 React Flow 皮肤覆盖
-   ========================================================================== */
+基础重置、浏览器原生表面定制与 React Flow 皮肤覆盖
+========================================================================== */
 
 *,
 *::before,
@@ -14,22 +14,13 @@ body,
   height: 100%;
 }
 
-body {
-  margin: 0;
+body,
+.react-flow.arch-flow {
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
   color: var(--ink-1);
-  background: var(--bg-canvas);
-  overflow: hidden;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  transition:
-    background-color var(--dur-slow) var(--ease-out),
-    color var(--dur-base) var(--ease-out);
 }
 
+body,
 h1,
 h2,
 h3,
@@ -39,6 +30,17 @@ ul,
 ol,
 figure {
   margin: 0;
+}
+
+body {
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--bg-canvas);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  transition: background-color var(--dur-slow) var(--ease-out), color var(--dur-base) var(--ease-out);
 }
 
 ul,
@@ -100,6 +102,7 @@ kbd {
 }
 
 /* 细滚动条（抽屉与源码编辑区） */
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-mid) transparent;
@@ -110,7 +113,9 @@ kbd {
   height: 9px;
 }
 
-*::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track,
+.react-flow.arch-flow,
+.react-flow__node {
   background: transparent;
 }
 
@@ -127,24 +132,24 @@ kbd {
 }
 
 /* ==========================================================================
-   React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
-   ========================================================================== */
+React Flow 皮肤覆盖（全部走 tokens 变量，兼容三套材质主题）
+========================================================================== */
 
-.react-flow.arch-flow {
-  background: transparent;
-  color: var(--ink-1);
-  font-family: var(--font-sans);
-}
-
-.react-flow__pane {
+.react-flow__pane,
+.react-flow__node:focus,
+.react-flow__node:focus-visible,
+.react-flow__edge:focus,
+.react-flow__edge:focus-visible {
   outline: none;
 }
 
-.react-flow__pane.draggable::before {
+.react-flow__pane.draggable::before,
+.arch-edge-handle {
   cursor: grab;
 }
 
-.react-flow__pane.dragging::before {
+.react-flow__pane.dragging::before,
+.arch-edge-handle.is-bending {
   cursor: grabbing;
 }
 
@@ -177,33 +182,40 @@ kbd {
   from {
     opacity: 0;
   }
+
   to {
     opacity: 1;
   }
 }
 
-.react-flow__node {
-  border: none;
-  background: transparent;
-  padding: 0;
-  border-radius: 0;
-  box-shadow: none;
-  font-size: inherit;
-  color: inherit;
-  cursor: default;
-}
-
+.react-flow__node,
 .react-flow__node-arch,
 .react-flow__node-arch.draggable {
   cursor: default;
 }
 
+.react-flow__node {
+  border: none;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: inherit;
+  color: inherit;
+}
+
 /* 连线主体：克制贝塞尔曲线 + 悬停加墨 + 选中主色聚焦 */
+
+.react-flow__edge-path.arch-edge-path,
+.arch-edge-arrow,
+.arch-edge-flow,
+.react-flow__connection-path {
+  stroke-linecap: round;
+  fill: none;
+}
+
 .react-flow__edge-path.arch-edge-path {
   stroke: var(--edge);
   stroke-width: 1.6;
-  stroke-linecap: round;
-  fill: none;
   transition:
     stroke var(--dur-base) var(--ease-out),
     stroke-width var(--dur-base) var(--ease-out),
@@ -211,17 +223,40 @@ kbd {
 }
 
 .react-flow__edge:hover .react-flow__edge-path.arch-edge-path:not(.is-selected),
-.react-flow__edge-path.arch-edge-path.is-hovered:not(.is-selected) {
+.react-flow__edge-path.arch-edge-path.is-hovered:not(.is-selected),
+.react-flow__edge:hover .arch-edge-arrow:not(.is-selected),
+.arch-edge-arrow.is-hovered:not(.is-selected) {
   stroke: var(--edge-hover);
   stroke-width: 1.95;
 }
 
-.react-flow__edge-path.arch-edge-path.is-selected {
+.react-flow__edge-path.arch-edge-path.is-selected,
+.arch-edge-arrow.is-selected,
+.react-flow__edge.is-selected .arch-edge-arrow,
+.react-flow__edge.is-selected .react-flow__edge-path.arch-edge-path,
+.react-flow__edge:hover .arch-edge-flow:not(.is-selected),
+.arch-edge-flow.is-selected,
+.arch-edge-flow.is-hovered:not(.is-selected),
+.react-flow__edge:has(.arch-edge-handle.is-bending) .react-flow__edge-path.arch-edge-path,
+.arch-edge-leader.is-selected line,
+.arch-edge-leader.is-hovered line,
+.react-flow__edge:hover .arch-edge-leader line,
+.arch-edge-leader.is-selected circle,
+.arch-edge-leader.is-hovered circle,
+.react-flow__edge:hover .arch-edge-leader circle,
+.react-flow__connection-path,
+.react-flow__edge:focus-visible .react-flow__edge-path.arch-edge-path,
+.react-flow__edge:focus-visible .arch-edge-flow {
   stroke: var(--edge-active);
+}
+
+.react-flow__edge-path.arch-edge-path.is-selected,
+.arch-edge-arrow.is-selected {
   stroke-width: 2.5;
 }
 
 /* 无向连线悬停/选中：不跑方向流光，只做纯净描边加亮与柔光 */
+
 .react-flow__edge:hover .react-flow__edge-path.arch-edge-path.direction-none:not(.is-selected),
 .react-flow__edge-path.arch-edge-path.direction-none.is-hovered:not(.is-selected),
 .react-flow__edge-path.arch-edge-path.direction-none.is-selected {
@@ -229,32 +264,19 @@ kbd {
 }
 
 /* 精致制图开放 V 形箭头：无填充、圆头圆折，颜色/线宽与线身同步过渡 */
+
+.arch-edge-arrow,
+.arch-edge-flow,
+.arch-edge-leader,
+.react-flow__edgelabel-renderer {
+  pointer-events: none;
+}
+
 .arch-edge-arrow {
-  fill: none;
   stroke: var(--edge);
   stroke-width: 1.6;
-  stroke-linecap: round;
   stroke-linejoin: round;
-  pointer-events: none;
-  transition:
-    stroke var(--dur-base) var(--ease-out),
-    stroke-width var(--dur-base) var(--ease-out);
-}
-
-.react-flow__edge:hover .arch-edge-arrow:not(.is-selected),
-.arch-edge-arrow.is-hovered:not(.is-selected) {
-  stroke: var(--edge-hover);
-  stroke-width: 1.95;
-}
-
-.arch-edge-arrow.is-selected {
-  stroke: var(--edge-active);
-  stroke-width: 2.5;
-}
-
-.react-flow__edge.is-selected .arch-edge-arrow,
-.react-flow__edge.is-selected .react-flow__edge-path.arch-edge-path {
-  stroke: var(--edge-active);
+  transition: stroke var(--dur-base) var(--ease-out), stroke-width var(--dur-base) var(--ease-out);
 }
 
 .react-flow__edge.is-selected .react-flow__edge-path.arch-edge-path {
@@ -262,14 +284,12 @@ kbd {
 }
 
 /* 连线微流光：默认静止；仅悬停/选中呈现方向流光（主路径极淡 0.26 静态沉默） */
+
 .arch-edge-flow {
-  fill: none;
   stroke: var(--edge-flow);
   stroke-width: 1.9;
-  stroke-linecap: round;
   stroke-dasharray: 5 15;
   opacity: 0;
-  pointer-events: none;
   transition: opacity var(--dur-base) var(--ease-out);
 }
 
@@ -281,32 +301,24 @@ kbd {
 .arch-edge-flow.is-selected,
 .arch-edge-flow.is-hovered:not(.is-selected) {
   opacity: 0.85;
-  stroke: var(--edge-active);
   stroke-width: 2.2;
 }
 
 /* 线身抓取带：按住线身拖动可掰弯走线（两端仍锚在原节点手柄）；未拖动时点击照常进入标签编辑 */
+
 .arch-edge-handle {
   pointer-events: stroke;
-  cursor: grab;
   -webkit-user-select: none;
   user-select: none;
   touch-action: none;
 }
 
-.arch-edge-handle.is-bending {
-  cursor: grabbing;
-}
-
-.react-flow__edge:has(.arch-edge-handle.is-bending) .react-flow__edge-path.arch-edge-path {
-  stroke: var(--edge-active);
+.react-flow__edge:has(.arch-edge-handle.is-bending) .react-flow__edge-path.arch-edge-path,
+.react-flow__edge:focus-visible .arch-edge-flow {
   stroke-width: 2.4;
 }
 
 /* 关系标签避让后的细引导线（标示胶囊归属的连线中点，不阻挡鼠标） */
-.arch-edge-leader {
-  pointer-events: none;
-}
 
 .arch-edge-leader line {
   stroke: var(--edge);
@@ -326,18 +338,12 @@ kbd {
 .arch-edge-leader.is-selected line,
 .arch-edge-leader.is-hovered line,
 .react-flow__edge:hover .arch-edge-leader line {
-  stroke: var(--edge-active);
   opacity: 0.95;
-}
-
-.arch-edge-leader.is-selected circle,
-.arch-edge-leader.is-hovered circle,
-.react-flow__edge:hover .arch-edge-leader circle {
-  stroke: var(--edge-active);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   /* 默认主路径不流动，仅在悬停/选中时流动，让静止画面安静 */
+
   .arch-edge-flow.direction-forward.is-selected,
   .arch-edge-flow.direction-forward.is-hovered,
   .react-flow__edge:hover .arch-edge-flow.direction-forward {
@@ -349,6 +355,7 @@ kbd {
   }
 
   /* 双向：柔和往复/呼吸微流光，一眼看出双向互动，不以单向奔跑伪装方向 */
+
   .arch-edge-flow.direction-both.is-selected,
   .arch-edge-flow.direction-both.is-hovered,
   .react-flow__edge:hover .arch-edge-flow.direction-both {
@@ -360,6 +367,7 @@ kbd {
   from {
     stroke-dashoffset: 40;
   }
+
   to {
     stroke-dashoffset: 0;
   }
@@ -370,6 +378,7 @@ kbd {
     stroke-dashoffset: 12;
     opacity: 0.38;
   }
+
   to {
     stroke-dashoffset: 0;
     opacity: 0.92;
@@ -377,11 +386,8 @@ kbd {
 }
 
 .react-flow__connection-path {
-  stroke: var(--edge-active);
   stroke-width: 2.1;
-  stroke-linecap: round;
   stroke-dasharray: 6 6;
-  fill: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -391,11 +397,11 @@ kbd {
 }
 
 .react-flow__edgelabel-renderer {
-  pointer-events: none;
   z-index: 4;
 }
 
 /* 节点连接手柄：平时含蓄，悬停/选中时呼吸点亮，直指端口时弹簧放大（信息气味） */
+
 .react-flow__handle.port {
   width: 11px;
   height: 11px;
@@ -456,6 +462,7 @@ kbd {
   100% {
     box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft-strong);
   }
+
   50% {
     box-shadow: 0 0 0 2px var(--accent), 0 0 0 11px var(--accent-soft);
   }
@@ -467,12 +474,6 @@ kbd {
 }
 
 /* 隐藏 React Flow 默认聚焦虚线框；键盘聚焦（:focus-visible）时在卡片/连线本体上绘制清晰焦点环 */
-.react-flow__node:focus,
-.react-flow__node:focus-visible,
-.react-flow__edge:focus,
-.react-flow__edge:focus-visible {
-  outline: none;
-}
 
 .react-flow__node:focus-visible .node-card {
   outline: 2px solid var(--accent);
@@ -480,14 +481,11 @@ kbd {
 }
 
 .react-flow__edge:focus-visible .react-flow__edge-path.arch-edge-path {
-  stroke: var(--edge-active);
   stroke-width: 3;
 }
 
 .react-flow__edge:focus-visible .arch-edge-flow {
   opacity: 0.9;
-  stroke: var(--edge-active);
-  stroke-width: 2.4;
 }
 
 @media (forced-colors: active) {
@@ -499,6 +497,7 @@ kbd {
 }
 
 /* 强对比模式（forced-colors）保底 */
+
 @media (forced-colors: active) {
   .tab-btn.is-active,
   .theme-btn.is-active,
@@ -508,6 +507,7 @@ kbd {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+
   .dock-divider,
   .brand-mark,
   .tab-actions {
@@ -516,10 +516,12 @@ kbd {
 }
 
 /* 遵循 prefers-reduced-motion：仅收敛位移/缩放与持续动效，保留颜色与可见态反馈 */
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
+
   .react-flow__handle.port {
     transition: opacity 120ms ease-out, border-color 120ms ease-out, background-color 120ms ease-out;
   }
