@@ -17,6 +17,20 @@ export const INK_PULSE_HOVER_NODE_MAX = 16;
 export const INK_PULSE_LEN = 0.18; // 核心墨迹约占线长 18%（要求 12%–22%）
 export const INK_PULSE_HALO_LEN = 0.26;
 
+// SVG pathLength=100，偏移量递减表示沿路径前进。光晕与实芯始终同心。
+export function pulseStroke(fraction, reverse = false) {
+  const length = 100 * fraction;
+  const pad = (length - 100 * INK_PULSE_LEN) / 2;
+  const tail = 100 * INK_PULSE_LEN + pad;
+  const head = -100 + pad;
+  return {
+    '--ink-len': length,
+    '--ink-gap': 150,
+    '--ink-from': reverse ? head : tail,
+    '--ink-to': reverse ? tail : head,
+  };
+}
+
 const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
 
 export function prefersReducedMotion() {

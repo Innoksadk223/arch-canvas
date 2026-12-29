@@ -6,6 +6,7 @@ import { computeEdgeGeometry, computeEdgeArrowGeometry, findNearestT, bendFromPo
 import {
   INK_PULSE_LEN,
   INK_PULSE_HALO_LEN,
+  pulseStroke,
   approximateCubicLength,
   pulseDurationMs,
   splitCubicFromCenter,
@@ -86,7 +87,7 @@ export default function ArchEdge({
   );
   const edgePath = geom.path;
   const edgeDir = direction === 'both' || direction === 'none' ? direction : 'forward';
-  const arrowGeom = useMemo(() => computeEdgeArrowGeometry(geom, edgeDir), [geom, edgeDir]);
+  const arrowGeom = useMemo(() => computeEdgeArrowGeometry(geom, edgeDir, { alignShaft: true }), [geom, edgeDir]);
   const trimmedPath = arrowGeom.trimmedPath || edgePath;
   const anchorX = geom.centerX;
   const anchorY = geom.centerY;
@@ -371,42 +372,26 @@ export default function ArchEdge({
     () => (edgeDir === 'none' ? splitCubicFromCenter(geom) : null),
     [edgeDir, geom],
   );
-  // 用真实像素长度计算墨迹段与位移（pathLength 归一化对 CSS stroke-dasharray 不生效）
-  const travelLen = Math.max(60, edgeLength);
-  const pulseCoreLen = Math.max(18, travelLen * INK_PULSE_LEN);
-  const pulseHaloLen = Math.max(26, travelLen * INK_PULSE_HALO_LEN);
-  const haloPad = Math.max(0, (pulseHaloLen - pulseCoreLen) / 2);
-  const round2 = (v) => Math.round(v * 100) / 100;
-
-  function layerVars(lenForArray, gap, from, to, delayMs = 0) {
-    return {
-      '--ink-len': `${round2(lenForArray)}px`,
-      '--ink-gap': `${round2(gap)}px`,
-      '--ink-from': `${round2(from)}px`,
-      '--ink-to': `${round2(to)}px`,
+  function renderPulsePair(pathD, pathClass, reverse, delayMs) {
+    const layerVars = fraction => ({
+      ...pulseStroke(fraction, reverse),
       '--ink-dur': `${pulseDur}ms`,
       '--ink-delay': `${delayMs}ms`,
-    };
-  }
-
-  function renderPulsePair(pathD, pathClass, reverse, delayMs, span = travelLen) {
-    const coreFrom = reverse ? span : -pulseCoreLen;
-    const coreTo = reverse ? -pulseCoreLen : span;
-    const haloFrom = reverse ? span - haloPad : -pulseCoreLen - haloPad;
-    const haloTo = reverse ? -pulseCoreLen - haloPad : span - haloPad;
-    const gap = span + 120;
+    });
     return (
       <React.Fragment key={pathClass}>
         <path
           d={pathD}
           className={`ink-pulse-layer ink-pulse-halo ${pathClass}`}
-          style={layerVars(pulseHaloLen, gap, haloFrom, haloTo, delayMs)}
+          pathLength={100}
+          style={layerVars(INK_PULSE_HALO_LEN)}
           aria-hidden="true"
         />
         <path
           d={pathD}
           className={`ink-pulse-layer ink-pulse-core ${pathClass}`}
-          style={layerVars(pulseCoreLen, gap, coreFrom, coreTo, delayMs)}
+          pathLength={100}
+          style={layerVars(INK_PULSE_LEN)}
           aria-hidden="true"
         />
       </React.Fragment>
@@ -415,7 +400,6 @@ export default function ArchEdge({
 
   function renderPulseLayers(mode, onceKey) {
     if (edgeDir === 'none' && noneHalves) {
-      const halfSpan = Math.max(30, travelLen / 2);
       return (
         <g
           key={onceKey}
@@ -423,8 +407,8 @@ export default function ArchEdge({
           aria-hidden="true"
           style={{ pointerEvents: 'none' }}
         >
-          {renderPulsePair(noneHalves.left, 'half-left', false, 0, halfSpan)}
-          {renderPulsePair(noneHalves.right, 'half-right', false, 0, halfSpan)}
+          {renderPulsePair(noneHalves.left, 'half-left', false, 0)}
+          {renderPulsePair(noneHalves.right, 'half-right', false, 0)}
         </g>
       );
     }

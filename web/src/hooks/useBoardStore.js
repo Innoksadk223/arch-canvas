@@ -3063,7 +3063,9 @@ export function useBoardStore() {
     }
     const direction = layoutDirRef.current === 'TB' ? 'TB' : 'LR';
     const sizes = currentSizesMap(lr.doc.nodes);
-    const { positions: rawPositions } = computeTidyLayout(lr.doc.nodes, lr.doc.edges, { direction, sizes });
+    const { positions: rawPositions } = computeTidyLayout(lr.doc.nodes, lr.doc.edges, {
+      direction, sizes, edgeBends: lr.edgeBends,
+    });
     if (!rawPositions || !Object.keys(rawPositions).length) return false;
     const resolved = resolveZeroOverlap(rawPositions, sizes, { gap: REPULSION_GAP });
     const nextPositions = roundPositionMap(resolved.positions, lr.doc.nodes);

@@ -1,6 +1,7 @@
 /** 画布图数据工具：节点 ID、坐标兜底、尺寸感知的 dagre 自动排版与位置冲突避让 */
 import dagre from 'dagre';
-import { makeEdgeId, sanitizeNodeId } from './archDsl.js';
+import { refineTidyLayout } from './tidyLayout.js';
+import { makeEdgeId, sanitizeNodeId } from '../../../shared/dsl.mjs';
 import { NODE_WIDTH_STD, NODE_HEIGHT_EST, estimateNodeSize, nodeSizesMap } from './cardTypes.js';
 
 /** 与 CSS 里的 --node-width / 预估高度保持一致（用于自动排版估算；覆盖 6 种卡片形态） */
@@ -277,7 +278,7 @@ function resolveEstimatedOverlaps(nodes, positions, direction, providedSizes = n
 
 /**
  * 一键整理：严格沿用调用方指定的当前排版方向（LR 左→右 / TB 上→下），
- * 只做整图 dagre 排版与消除节点重叠，不再按图结构或视口自动切换方向。
+ * 以 Dagre 为基线，按可见曲线优化同层顺序，不切换方向。
  * @param {Array} nodes
  * @param {Array} edges
  * @param {'LR'|'TB'|{direction?: 'LR'|'TB', preferredDir?: 'LR'|'TB'}} [options]
@@ -300,7 +301,13 @@ export function computeTidyLayout(nodes, edges, options = {}) {
     direction,
     providedSizes,
   );
-  return { direction, positions };
+  const sizes = providedSizes || nodeSizesMap(list);
+  const nodeSizes = Object.fromEntries(list.map(({ id }) => [id, sizeOf(sizes, id)]));
+  const valid = (Array.isArray(edges) ? edges : []).filter(
+    e => e && e.source !== e.target && Object.hasOwn(positions, e.source) && Object.hasOwn(positions, e.target),
+  );
+  const input = { nodes: list, edges: valid, nodeSizes, layoutDir: direction, edgeBends: options?.edgeBends };
+  return { direction, positions: refineTidyLayout(input, positions) };
 }
 
 export function computeDagreLayout(nodes, edges, direction = 'LR', providedSizes = null) {

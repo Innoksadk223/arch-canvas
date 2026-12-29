@@ -391,6 +391,7 @@ function buildArrowPath(tip, heading, wing, angleRad) {
 
 /**
  * 按曲线真实切线计算开放 V 形箭头，并返回避开箭头的线身路径。
+ * alignShaft：显示时以箭翼范围内的可见走向对齐末段；默认保持几何接口不变。
  * - forward：仅终点一枚箭头
  * - both：起点与终点各一枚对称箭头
  * - none：无箭头、不截断线身
@@ -398,7 +399,7 @@ function buildArrowPath(tip, heading, wing, angleRad) {
  * @param {'forward'|'both'|'none'} direction
  * @returns {{ direction: string, trimmedPath: string, arrows: Array<{end:'source'|'target', d:string, tip:{x:number,y:number}, wings:Array<{x:number,y:number}>}> }}
  */
-export function computeEdgeArrowGeometry(geometry, direction = 'forward') {
+export function computeEdgeArrowGeometry(geometry, direction = 'forward', { alignShaft = false } = {}) {
   const dir = direction === 'both' || direction === 'none' ? direction : 'forward';
   if (!geometry || typeof geometry !== 'object') {
     return { direction: dir, trimmedPath: '', arrows: [] };
@@ -438,11 +439,30 @@ export function computeEdgeArrowGeometry(geometry, direction = 'forward') {
   if (totalApprox > lineTrim * 4 + 6) {
     try {
       const table = buildArcLengthTable(geometry);
-      const tStart = dir === 'both' ? parameterFromTable(table, lineTrim, false) : 0;
-      const tEnd = parameterFromTable(table, lineTrim, true);
+      // 箭尖固定。在箭翼根部截取曲线，用根部到尖端的方向画同轴短线和 V 形。
+      const trim = alignShaft ? Math.min(tipTrim + EDGE_ARROW_WING, table.total / 3) : lineTrim;
+      const tStart = dir === 'both' ? parameterFromTable(table, trim, false) : 0;
+      const tEnd = parameterFromTable(table, trim, true);
       if (tEnd > tStart + 1e-4) {
         const sub = subCubicControls(geometry, tStart, tEnd);
-        trimmedPath = `M${round2(sub.sourceX)},${round2(sub.sourceY)} C${round2(sub.c1x)},${round2(sub.c1y)} ${round2(sub.c2x)},${round2(sub.c2y)} ${round2(sub.targetX)},${round2(sub.targetY)}`;
+        const xy = (x, y) => `${round2(x)},${round2(y)}`;
+        const start = xy(sub.sourceX, sub.sourceY), end = xy(sub.targetX, sub.targetY);
+        let prefix = 'M' + start, suffix = '';
+        if (alignShaft) {
+          for (const arrow of arrows) {
+            const source = arrow.end === 'source';
+            const x = source ? sub.sourceX : sub.targetX;
+            const y = source ? sub.sourceY : sub.targetY;
+            const { tip } = arrow;
+            const axis = unitVector(tip.x - x, tip.y - y);
+            if (!axis || Math.hypot(tip.x - x, tip.y - y) <= EDGE_ARROW_RETRACT) continue;
+            Object.assign(arrow, buildArrowPath(tip, axis, EDGE_ARROW_WING, angleRad));
+            const join = xy(tip.x - axis.x * EDGE_ARROW_RETRACT, tip.y - axis.y * EDGE_ARROW_RETRACT);
+            if (source) prefix = `M${join} L${start}`;
+            else suffix = ' L' + join;
+          }
+        }
+        trimmedPath = `${prefix} C${xy(sub.c1x, sub.c1y)} ${xy(sub.c2x, sub.c2y)} ${end}${suffix}`;
       }
     } catch {
       trimmedPath = geometry.path;
