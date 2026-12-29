@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { isImeComposing } from '../utils/dom.js';
+import { FOCUSABLE_SELECTOR, focusElement, trapTabKey } from '../hooks/useDialogFocus.js';
 import {
   CARD_COLOR_OPTIONS,
   HORIZONTAL_MAX_CHARS,
@@ -22,9 +23,6 @@ import {
   TaskCardIcon,
   TrashIcon,
 } from './Icons.jsx';
-
-const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 const FORM_OPTIONS = [
   { value: 'auto', label: '自动', icon: AutoFormIcon, title: '按内容自动判定形态（不写形态标记）' },
@@ -167,13 +165,7 @@ export default function CardMenu({
     if (!panel) return;
     const target =
       panel.querySelector('.card-menu-form-btn.is-active') || panel.querySelector(FOCUSABLE_SELECTOR);
-    if (target) {
-      try {
-        target.focus({ preventScroll: true });
-      } catch {
-        target.focus();
-      }
-    }
+    if (target) focusElement(target);
   }, [open, nodeId]);
 
   // ---------- 键盘（Esc / Tab 循环）与点击外部关闭 ----------
@@ -186,13 +178,7 @@ export default function CardMenu({
       onCloseRef.current?.();
       if (returnFocus) {
         const anchor = anchorRef?.current;
-        if (anchor && anchor.isConnected) {
-          try {
-            anchor.focus({ preventScroll: true });
-          } catch {
-            /* 忽略焦点恢复失败 */
-          }
-        }
+        if (anchor && anchor.isConnected) focusElement(anchor);
       }
     };
 
@@ -204,28 +190,7 @@ export default function CardMenu({
         requestClose(true);
         return;
       }
-      if (event.key !== 'Tab') return;
-      const focusables = Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
-        (el) => el.getClientRects().length > 0,
-      );
-      if (!focusables.length) {
-        event.preventDefault();
-        panel.focus?.();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (!panel.contains(active) || !focusables.includes(active)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      } else if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      trapTabKey(event, panel);
     };
 
     const onPointerDown = (event) => {

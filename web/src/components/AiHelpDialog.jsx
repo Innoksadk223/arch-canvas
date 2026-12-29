@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { copyText } from '../utils/dom.js';
+import { useDialogOpenFocus, useFocusTrapKeydown } from '../hooks/useDialogFocus.js';
 import { CheckIcon, CloseIcon, CopyIcon, InfoIcon } from './Icons.jsx';
 
 const COPY_RESET_MS = 1600;
@@ -37,101 +38,30 @@ export default function AiHelpDialog({ open, title, onClose }) {
   const [copyError, setCopyError] = useState('');
   const dialogRef = useRef(null);
   const firstCopyRef = useRef(null);
-  const previousFocusRef = useRef(null);
   const copyTimerRef = useRef(null);
 
   const safeTitle = String(title ?? '').trim() || '当前方案';
   const examples = buildExamples(safeTitle);
 
-  // 打开时记录触发元素、重置复制状态并聚焦首个复制按钮；关闭/卸载时清理计时器并恢复焦点
-  useEffect(() => {
-    if (!open) return undefined;
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setCopiedKey('');
-    setCopyError('');
-    const raf = requestAnimationFrame(() => {
-      if (firstCopyRef.current) firstCopyRef.current.focus();
-      else dialogRef.current?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(raf);
+  // 打开时重置复制状态并聚焦首个复制按钮；关闭时清理计时器并恢复焦点
+  useDialogOpenFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: firstCopyRef,
+    onOpen: () => {
+      setCopiedKey('');
+      setCopyError('');
+    },
+    onCleanup: () => {
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
       }
-      const prev = previousFocusRef.current;
-      if (prev && prev.isConnected) {
-        try {
-          prev.focus();
-        } catch {
-          /* 忽略焦点恢复失败 */
-        }
-      }
-    };
-  }, [open]);
+    },
+  });
 
   // Esc 关闭、Tab 焦点圈闭与画布全局快捷键拦截（捕获阶段，参考 ExportDialog）
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (e) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose?.();
-        return;
-      }
-      if (e.key === 'Tab') {
-        const dialogEl = dialogRef.current;
-        if (!dialogEl) return;
-        const focusables = Array.from(
-          dialogEl.querySelectorAll(
-            'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-          ),
-        ).filter((el) => el.getClientRects().length > 0);
-        if (!focusables.length) {
-          e.preventDefault();
-          dialogEl.focus();
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement;
-        if (!dialogEl.contains(active) || !focusables.includes(active)) {
-          e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-        } else if (e.shiftKey && active === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        }
-        return;
-      }
-      // 焦点意外落到面板外（如复制降级清理隐藏文本域后回到 BODY）时，拦住 Enter/空格，避免触发画布的「新增并列卡片」等快捷键；面板内保留原生按钮激活
-      const dialogEl = dialogRef.current;
-      const insideDialog = Boolean(dialogEl && e.target instanceof Node && dialogEl.contains(e.target));
-      if ((e.key === 'Enter' || e.key === ' ') && !insideDialog) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      // 不拦截面板内 Enter/Space/Tab 的原生按钮激活与焦点切换；其余组合键与删除类按键不传给画布快捷键
-      const mod = e.metaKey || e.ctrlKey;
-      if (e.altKey || mod || e.key === 'Delete' || e.key === 'Backspace') {
-        const key = String(e.key || '').toLowerCase();
-        if (mod && !e.altKey && (key === 'z' || key === 'y')) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose]);
+  useFocusTrapKeydown({ active: open, containerRef: dialogRef, onEscape: onClose, blockShortcuts: true });
 
   async function handleCopy(example, trigger) {
     if (!example) return;

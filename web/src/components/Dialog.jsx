@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { isImeComposing } from '../utils/dom.js';
-
-const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+import { useFocusTrapKeydown } from '../hooks/useDialogFocus.js';
 
 /**
  * 自绘中文对话框：新建 / 重命名（输入框）与删除确认。
@@ -98,45 +96,8 @@ function DialogPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Esc 关闭与 Tab 焦点圈闭（捕获阶段，避免同时触发画布快捷键）；输入框内保留原生 Enter/文本编辑
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (isImeComposing(e)) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!busy) onClose?.();
-        return;
-      }
-      if (e.key === 'Tab') {
-        const dialogEl = dialogRef.current;
-        if (!dialogEl) return;
-        const focusables = Array.from(dialogEl.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
-          (el) => el.getClientRects().length > 0,
-        );
-        if (!focusables.length) {
-          e.preventDefault();
-          dialogEl.focus();
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement;
-        if (!dialogEl.contains(active) || !focusables.includes(active)) {
-          e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-        } else if (e.shiftKey && active === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose, busy]);
+  // Esc 关闭与 Tab 焦点圈闭（捕获阶段，避免同时触发画布快捷键）
+  useFocusTrapKeydown({ containerRef: dialogRef, onEscape: onClose, escapeEnabled: !busy });
 
   const titleMap = { new: '新建方案', rename: '重命名方案', delete: '删除方案', deleteNode: '删除卡片', deleteNodes: '批量删除卡片', shutdown: '关闭服务' };
   const title = titleMap[dialog.type] || '提示';

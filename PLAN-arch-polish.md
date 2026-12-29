@@ -19,15 +19,15 @@
 - 与 Bravo 共用三主题 token 与组件边界，不改变既有 DSL 与画板数据契约。
 
 ## 步骤
-- [ ] 1. 隔离 worktree、基线计数与单测/构建基线
-- [ ] 2. 研究：modern-web-guidance、prompt-translator 配色 Wiki、AnySearch 实查设计参考（仅借交互，不加依赖）
-- [ ] 3. 隔离端口 + 虚构样板，ego-browser 实拍基线（三主题）
-- [ ] 4. 背景偏好纯函数模块 + 缩略预览外观入口 + Canvas 背景（独占阶段）
-- [ ] 5. 背景独立提交并回报 hash，交出 Canvas.jsx
-- [ ] 6. 导出背景同构、选中箭头/线身/标签状态一致、命中与对比度修正
-- [ ] 7. 共用焦点陷阱/弹层/滑动药丸逻辑 + 重复 CSS 合并 + 行数记录
-- [ ] 8. npm test、npm run build:web、三主题复测实拍并与基线对比
-- [ ] 9. 提交独立分支、整理证据路径、交接报告
+- [x] 1. 隔离 worktree、基线计数与单测/构建基线
+- [x] 2. 研究：modern-web-guidance、prompt-translator 配色 Wiki、AnySearch 实查设计参考（仅借交互，不加依赖）
+- [x] 3. 隔离端口 + 虚构样板，ego-browser 实拍基线（三主题）
+- [x] 4. 背景偏好纯函数模块 + 缩略预览外观入口 + Canvas 背景（独占阶段）
+- [x] 5. 背景独立提交并回报 hash，交出 Canvas.jsx
+- [x] 6. 导出背景同构、选中箭头/线身/标签状态一致、命中与对比度修正
+- [x] 7. 共用焦点陷阱/弹层/滑动药丸逻辑 + 重复 CSS 合并 + 行数记录
+- [x] 8. npm test、npm run build:web、三主题复测实拍并与基线对比
+- [x] 9. 提交独立分支、整理证据路径、交接报告
 
 ## 验收
 - 四种背景可切换、即时有过渡、本地记忆、存储失败回滚并提示；刷新后保持。
@@ -40,3 +40,10 @@
 
 ## 边界
 - 不碰：`useBoardStore.js`、`labelLayout.js`、`edgeGeometry.js`、`edgeHover.js`、`nodePlacement.js`（Foxtrot 标签布局/状态/几何）；不读写真实 boards/.layout；不碰主分支与 4173；不推送。
+
+## 记录
+- 分支：`legion/bravo`；worktree：`.tmp/legion-bravo`（自 `7c79ae5` 起）。
+- 背景独立提交：`6eaf60c`；此后 `Canvas.jsx` 零改动，交还 Foxtrot。
+- 证据目录：`../legion-bravo-evidence/`（`research/`、`baseline/`、`after/`、`final/`、`REPORT.md`）。
+- 隔离样板服务：`http://127.0.0.1:4187`（仅使用 worktree 内虚构样板 `boards/`）。
+

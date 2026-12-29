@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { exportCanvasImage } from '../utils/exportImage.js';
+import { useDialogOpenFocus, useFocusTrapKeydown } from '../hooks/useDialogFocus.js';
 import { CloseIcon, DownloadIcon, ImageIcon, VectorIcon, SpinnerIcon } from './Icons.jsx';
 
 const FORMAT_LABEL = { png: 'PNG 高清图', svg: 'SVG 矢量图' };
@@ -17,36 +18,23 @@ export default function ExportDialog({ open, store, onClose }) {
   const [error, setError] = useState('');
   const dialogRef = useRef(null);
   const pngRef = useRef(null);
-  const previousFocusRef = useRef(null);
   const busyRef = useRef(false);
 
   const doc = store?.doc || {};
   const nodeCount = Array.isArray(doc.nodes) ? doc.nodes.length : 0;
   const canExport = Boolean(doc.id) && nodeCount > 0;
 
-  // 打开时记住触发元素、重置状态并聚焦第一张卡片；关闭时恢复焦点
-  useEffect(() => {
-    if (!open) return undefined;
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    busyRef.current = false;
-    setBusy(null);
-    setError('');
-    const raf = requestAnimationFrame(() => {
-      if (pngRef.current && !pngRef.current.disabled) pngRef.current.focus();
-      else dialogRef.current?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(raf);
-      const prev = previousFocusRef.current;
-      if (prev && prev.isConnected) {
-        try {
-          prev.focus();
-        } catch {
-          /* 忽略焦点恢复失败 */
-        }
-      }
-    };
-  }, [open]);
+  // 打开时重置状态并聚焦第一张卡片，关闭时恢复焦点
+  useDialogOpenFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: pngRef,
+    onOpen: () => {
+      busyRef.current = false;
+      setBusy(null);
+      setError('');
+    },
+  });
 
   // 导出中把焦点收进面板容器，失败后回到第一张卡片，保证键盘焦点不丢
   useEffect(() => {
@@ -58,70 +46,8 @@ export default function ExportDialog({ open, store, onClose }) {
     }
   }, [open, busy, error]);
 
-  // Esc 关闭（导出中忽略）、Tab 焦点圈闭；使用捕获阶段避免同时触发画布快捷键
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (e) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!busy) onClose?.();
-        return;
-      }
-      if (e.key === 'Tab') {
-        const dialogEl = dialogRef.current;
-        if (!dialogEl) return;
-        const focusables = Array.from(
-          dialogEl.querySelectorAll(
-            'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-          ),
-        ).filter((el) => el.getClientRects().length > 0);
-        if (!focusables.length) {
-          e.preventDefault();
-          dialogEl.focus();
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement;
-        if (!dialogEl.contains(active) || !focusables.includes(active)) {
-          e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-        } else if (e.shiftKey && active === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        }
-        return;
-      }
-      // 焦点意外落到面板外（如点到非可聚焦说明文字后回到 BODY）时，拦住 Enter/空格，
-      // 避免冒泡触发画布「新增并列卡片/编辑连线」等全局快捷键；面板内保留原生按钮激活与 Tab 焦点切换。
-      const dialogEl = dialogRef.current;
-      const insideDialog = Boolean(dialogEl && e.target instanceof Node && dialogEl.contains(e.target));
-      if ((e.key === 'Enter' || e.key === ' ') && !insideDialog) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      // 面板打开期间屏蔽画布全局快捷键（撤销/重做/删除等），避免改动背后的排版或卡片；
-      // 不拦截面板内 Enter/空格原生按钮激活与 Tab 焦点切换。
-      const mod = e.metaKey || e.ctrlKey;
-      if (e.altKey || mod || e.key === 'Delete' || e.key === 'Backspace') {
-        const key = String(e.key || '').toLowerCase();
-        if (mod && !e.altKey && (key === 'z' || key === 'y')) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, busy, onClose]);
+  // Esc 关闭（导出中忽略）、Tab 焦点圈闭与画布快捷键拦截（捕获阶段）
+  useFocusTrapKeydown({ active: open, containerRef: dialogRef, onEscape: onClose, escapeEnabled: !busy, blockShortcuts: true });
 
   async function runExport(format) {
     if (busyRef.current || busy) return;
