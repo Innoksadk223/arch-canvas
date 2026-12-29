@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import {
+  afterViewportSave,
   sameSelection,
   sameValueList,
   samePositionMap,
@@ -19,6 +20,20 @@ function test(name, fn) {
   passed += 1;
   console.log(`  ✓ ${name}`);
 }
+
+test('平移、缩放静默保存；与正文保存交错时不提前报成功', () => {
+  for (const state of ['idle', 'saved', 'saving', 'error']) {
+    assert.equal(afterViewportSave(state, true), state);
+  }
+});
+
+test('视角失败可提示和恢复，不能覆盖或清除正文错误', () => {
+  const failed = afterViewportSave('saved', false);
+  assert.equal(failed, 'viewport-error');
+  assert.equal(afterViewportSave(failed, false), failed);
+  assert.equal(afterViewportSave(failed, true), 'saved');
+  assert.equal(afterViewportSave('error', false), 'error');
+});
 
 test('sameSelection：null、同值不同引用、不同 type/id', () => {
   assert.equal(sameSelection(null, null), true);

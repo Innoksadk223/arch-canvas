@@ -83,6 +83,7 @@ import {
 } from '../utils/cardTypes.js';
 import { useSse } from './useSse.js';
 import {
+  afterViewportSave,
   sameSelection,
   sameValueList,
   samePositionMap,
@@ -274,7 +275,7 @@ export function useBoardStore() {
   const [resistingIds, setResistingIds] = useState(() => new Set());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState('inspect');
-  const [saving, setSaving] = useState('idle'); // idle | saving | saved | error
+  const [saving, setSaving] = useState('idle'); // idle | saving | saved | error | viewport-error
   const [externalPending, setExternalPendingState] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [toasts, setToasts] = useState([]);
@@ -912,17 +913,23 @@ export function useBoardStore() {
         } else if (s.viewport) {
           const vp = s.viewport;
           s.viewport = null;
-          syncState({ saving: 'saving' });
+          // 平移和缩放只记住视角，不切换文件同步文案或重播成功动画。
+          const finishViewport = (ok) => {
+            if (liveRef.current.doc.id !== boardId) return;
+            const saving = afterViewportSave(savingRef.current, ok);
+            if (saving !== savingRef.current) syncState({ saving });
+          };
           try {
             const board = await apiUpdateBoard(boardId, {
               layout: { viewport: vp },
               clientId: clientIdRef.current,
             });
             onSaveSuccess('viewport', { boardId, viewport: vp }, board);
+            finishViewport(true);
           } catch (err) {
             // 视角失败不回滚画布，但同步状态如实标为失败，待后续成功保存再恢复
             lastSavedViewportRef.current = null;
-            syncState({ saving: 'error' });
+            finishViewport(false);
             pushToast('warning', `视角位置保存失败：${err.message}`, 3200);
           }
         } else {

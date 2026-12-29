@@ -3,6 +3,13 @@
  * 跳过等值写入以避免无意义重渲染；全部保持原值语义、无副作用，便于脱离 React 单测。
  */
 
+/** 保存视角不代表保存了正文。成功只清除视角自己的错误，不覆盖文档失败或在途保存。 */
+export function afterViewportSave(current, ok) {
+  if (current === 'error') return current;
+  if (!ok) return 'viewport-error';
+  return current === 'viewport-error' ? 'saved' : current;
+}
+
 /** 选区对象等价：都为 null 或 type/id 完全一致 */
 export function sameSelection(a, b) {
   if (a === b) return true;

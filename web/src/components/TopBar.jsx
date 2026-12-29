@@ -510,10 +510,10 @@ export default function TopBar({ store }) {
     syncLabel = '连接中断，重连中…';
     syncMod = 'is-offline';
   } else if (saving === 'saving') {
-    syncLabel = '正在同步…';
+    syncLabel = '正在同步文件';
     syncMod = 'is-saving';
-  } else if (saving === 'error') {
-    syncLabel = '同步失败，点击查看';
+  } else if (saving === 'error' || saving === 'viewport-error') {
+    syncLabel = saving === 'viewport-error' ? '视角保存失败' : '同步失败，点击查看';
     syncMod = 'is-error';
   } else if (externalPending) {
     syncLabel = '有外部更新待同步';
