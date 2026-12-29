@@ -160,3 +160,33 @@
 - 场景 8（动效降级 / 三主题 / 导出）：`prefers-reduced-motion: reduce` 下让位过渡 0s、无运行中动画，但推挤数值仍生效；三主题截图无视觉回归；导出前注入 `is-repelling`/`is-resisting` 的 SVG 与基线 SVG 逐字节一致（15828 字节）。证据 `08-reduced-motion.png`、`08-theme-*.png`、`export-transient.svg`、`export-baseline.svg`。
 - 自动化：`npm test` 全绿（含 `test-batchOps` 10 项、`test-cardTypes` 63 项等），`npm run build:web` 成功。
 - 真实模块联调（临时取 `legion/repel-foxtrot` 的 `cardRepulsion.js` 与 `legion/nav-foxtrot` 的 `boardNavigation.js`，未提交）：`npm test` 全绿；冒烟拖 a 挤 b 时 b 从 x=520 让到 633.14，松手 a=422.22、b=679.89（净距 25.67px > 24，零重叠）；旧重叠板 b 从 y=150 弹到 232.02（净距 24.02px），a/c 不动。
+
+---
+
+## 7. Charlie 终验整合（`legion/final-charlie`）
+
+### 7.1 边界与集成记录
+
+- 基准 `348a8ae`；隔离 worktree `.tmp/legion-final-charlie`（分支 `legion/final-charlie`），隔离端口 `127.0.0.1:4397`，虚构样板 `.tmp/legion-final-charlie-verify/boards`，证据目录 `/Users/uzxzander/alma/worktrees/archcanvas/grateful-dragonfly/.tmp/legion-final-charlie-evidence/`。
+- 合入来源：`e5787a9`（`legion/nav-bravo`，导航四件套）、`19dfbb9`（`legion/repel-bravo`，磁斥业务接入）、`5ecdd35`（`legion/repel-foxtrot`，`cardRepulsion.js` 与单测）、`ebc7372`（`legion/nav-foxtrot`，`boardNavigation.js` 与单测）。
+- 合并提交：`8728eaa`（整合 Foxtrot 卡片磁斥纯函数与单测）、`d358fa4`（整合 Foxtrot 画板搜索与邻域纯函数与单测）、`0fad632`（`npm test` 接入两个新单测）。
+- 未触碰 `main`、真实 `boards/` 与 `boards/.layout/`、4173 服务、根工作区原有未跟踪 `package-lock.json`；未推送。
+- 依赖核查：`git diff 348a8ae -- package.json web/package.json` 仅 `package.json` 的 `test` 脚本追加 `web/test-boardNavigation.mjs` 与 `web/test-cardRepulsion.mjs`；`web/package.json` 无差异；无新增 lockfile，零新增外部依赖。
+
+### 7.2 最终验收清单
+
+- [x] **A · 搜索定位**：顶栏按钮与 `⌘F` 打开并聚焦 `.board-search-input`（提示 12 卡 / 16 线）；`AI` 命中 `1 / 5`（n1 节点 + 4 条连线），正文 `语料` `1 / 1`，标签 `并行` `1 / 2`，连线标签 `AI润色` `1 / 1`，端点 `方法设计` `1 / 4`，空态中文提示；`↑/↓/Enter/Shift+Enter` 循环 `1→2→1→5→1→5`；定位 n1 中心 (671.2, 398.4) 与面板不重叠且安全，定位 n12 中心 (735.0, 430.1) 距窗心 6px 无裁切；`Esc` 关闭并还焦 `.search-entry-btn`；IME 组合态拦截 Enter/Esc、结束后 60ms 内仍拦截、之后恢复；编辑态 `⌘F` 不抢焦点；`⌘K` 打开 12 项方案切换器；切到 `nav-second` 后面板关闭、命中清零、节点为 s1/s2，返回 `nav-demo` 正常。
+- [x] **B · 局部聚焦**：未选时底栏入口禁用，单选启用；n5 统计 `上游 1 / 下游 2 / 无向 1`，中心 n5、直连 n4/n8 无向与 n6 下游，其余 8 卡与 13/16 条边弱化；点 n6 切换中心后统计 `上游 2 / 下游 1 / 无向 0`；中心 3px 实线、无向 2px 点线、下游 2px 实线，弱化卡 `saturate(0.28)`、弱化边 opacity `0.38`、弱化标签 `saturate(0.25)`；`Esc` 与聚焦条按钮退出；纯聚焦前后 `.arch.md`（sha256 `269c7706…`）与 `.layout.json`（sha256 `8c7f25d5…`）均未变化、视口不变；聚焦内搜索 n6 保持 n5 并隐藏聚焦条，搜聚焦外 n12 自动退出聚焦并定位可见（rect 638.6×382.2 在 1470×848 内）；切板自动清空。
+- [x] **C · 缩略导航（MiniMap）**：默认收起且 DOM 不挂载 `.react-flow__minimap`，按钮 `aria-expanded=false`、`aria-controls=canvas-minimap`；展开后 `#canvas-minimap` 178×114、12 节点 + 视口框、`aria-pressed=true`；点击平移视口 `translate(0, 45)`→`translate(-445.8, 289.55)`；拖拽后 `translate(-816.631, 57.26)` 稳定不回弹；宣纸/雾铝/夜灯背景色 `#fcfaf5` / `#f9fafc` / `#1c1f25` 且变量随主题切换；390×844 下缩略图 126×86 位于 (10, 620)、底边 706，底栏顶 784，`overlapsDock=false`、`coversDockButtons=[]`，`scrollWidth=clientWidth=390`，顶栏 370×83。
+- [x] **D · 流墨脉冲**：默认 `.arch-edge-flow` 0、脉冲组 0、墨动画 0、选中边 0；悬停卡片 n7 邻边 3 条错峰首现 2/97/160ms；悬停连线单次 1 条（2 层、inkSweep 1.02s）；键盘焦点 `:focus-visible` 触发 1 条；选中连线 forward 2 层 `inkCycleSweep 3.4s infinite`、both 4 层 `inkCycleA/B 5.4s` 两道交替、none 4 层 `half-left/right` 自中点向两端扩散；`nav-hub` 聚焦 12 边 34 次采样峰值并发 10 = 上限 `capHit=true`、离开后归 0；拖动前悬停 4 条→按住期间 3 条循环、松手 0 条；`prefers-reduced-motion: reduce` 下脉冲 0，保留悬停静态描边 3 条（2px、opacity .72）、选中边 2.5px 原色、聚焦标记 3 处；三主题脉冲核心色 `#2c5f5d` / `#2b59c3` / `#c99c5d`。
+- [x] **E · 磁斥防重叠（8 项）**：① 单卡进入抵抗区间距 39.4px、邻卡轻推 +1.23px，继续推入推开 +40.02px，松手 a|b 净距 25.67px、重叠 0、c 位移 0；拖动卡 `transition: none`，被推卡 `transform 260ms cubic-bezier(0.22, 1, 0.36, 1)`。② 多选 e/f 同步 +244.9px，组内相对间距 360→360 不变，g 被推开 +102.57px，远端 a 不动，终态重叠 0、最小间距 25.67px。③ 长标题使 a 高度 88.49→234.07（+145.58），c 下移 +38.02px，a 锚点位移 0，最小间距 23.95px、重叠 0；对照形态宽 232→372，b 右移 +76.02px，最小间距 24.02px、重叠 0，textarea 111 字焦点保留。④ 批量左对齐 a/b/c 的 x=80（极差 0）、列间距 31.51px、d 不动、重叠 0。⑤ 一键整理与自动排版均重叠 0（整理最小间距 24.86px、缩放 54%；自动排版最小间距 26.2px、缩放 60.2%）。⑥ 连按 4 次 Tab 卡片 2→6、连线 0→4、重叠 0、最小间距 85.88px、无报错。⑦ 打开重叠旧板出现提示「检测到 1 处卡片重叠，已自动弹开，可按 ⌘Z 还原」，a(120,140)/b(120,252.02)/c(860,460) 间距 23.53px；`⌘Z` 还原 b(120,190)、重叠面积 8929.68，c 不动。⑧ `reduce` 下 `is-repelling` 计算样式 `transition: none / 0s`、节点动画 0，推力中最小间距 24.02px 重叠 0，松手后 25.67px 重叠 0，a/b 分别 +134.9/+32.57px。
+- [x] **静态导出（SVG & PNG）**：在点阵、宣纸、n5 聚焦（中心）、n6 搜索高亮、搜索面板打开、MiniMap 展开 12 节点、DOM 有 5 个脉冲组、注入 n4 `is-repelling` 与 n8 `is-resisting` 的状态导出。SVG `nav-demo.svg` 36,793 字节（sha256 `9661d66c…`），12 节点 / 16 边 / 15 箭头 / 9 标签；`arch-ink-pulse`、`ink-pulse-layer`、`arch-edge-flow`、`search-hit`、`focus-bar`、`局部聚焦`、`minimap`、`is-repelling`、`is-resisting`、`is-export-static`、`animation/@keyframes/<animate>` 出现次数均为 0；含节点标题文本；后台为 `<pattern width="22">` + `circle r=0.7`。PNG `nav-demo.png` 699,256 字节，签名有效，3448×1634、8bit、colorType 6；650×190 像素采样众数 `rgb(243,239,230)` = `#f3efe6`，32 种颜色，229 个采样点偏离底色、点阵存在；两次导出后瞬态类均恢复且 `.is-export-static` 计数 0，导出提示成功。
+- [x] **既有回归与三主题/390**：Markdown 卡片渲染富文本（h2、strong、em、del、code、mark、link、quote、hr、2 项有序列表、3 项无序列表、2 个任务勾选其中 1 项完成、无 script）全部通过。连线 `n6->n7` 拖弯预览/提交路径变化并落盘 `edgeBends: {dx:120.46, dy:135.51}`，既有 `n3->n6` 弯折保留，`⌘Z` 后路径回到原 d 且新弯折移除。四档底纹均正常：点阵 circle×1、细方格 path×1、十字 path×1、纯色不挂载背景，切回点阵持久化 `dots`。三主题实测对比度：宣纸边 3.23 / 标题 16.13 / 正文 7.67 / 标签 7.67；雾铝边 3.17 / 标题 17.63 / 正文 7.68 / 标签 7.35；夜灯边 4.14 / 标题 13.14 / 正文 6.93 / 标签 7.18（文字均 ≥4.5:1、连线均 ≥3:1）；三主题桌面与 390px 截图齐全，390px 三主题 `scrollWidth=390` 无横向溢出。
+- [x] **性能快照（60 节点 / 180 边，`bench-dense`，zoom 0.42）**：拖动 n29 1.65s 采样 114 帧，中位 16.7ms、p95 18.6ms、最大 33.3ms、>20ms 2 帧、>33ms 0 帧、约 59.9fps，long task 2 次（50ms×2，总 100ms）；标题输入 14 字 281ms 采样 35 帧，中位 16.7ms、p95 18.5ms、最大 18.6ms、>20ms 0 帧、long task 0。
+- [x] **自动化与构建**：整合后 `npm test` 全绿（核心 61 断言组、卡片 63 项、连线/落位/批量/选区/偏好/背景/标签等价/状态去重等既有项全部通过；新增画板导航 23 项、磁斥 13 项通过）；`npm run build:web` 成功。
+- [x] **证据归档**：`results-A-search.json`、`results-B-focus.json`、`results-B-focus-supplement.json`、`results-C-minimap.json`、`results-D-pulse.json`、`results-D-reduce.json`、`results-E1-repel.json`、`results-E2-repel.json`、`results-F-export.json`、`results-G-regression.json`、`results-H-performance.json` 及对应 A–H 截图、`F-export-state.svg`、`F-export-state.png` 均保存在 `.tmp/legion-final-charlie-evidence/`。
+
+### 7.3 边界说明
+
+- 浏览器交互与帧率数据来自 ego-browser Chromium 本机隔离环境单轮采样；未做 Safari/Firefox 实机与真实中文输入法键盘整轮确认（IME 用 CompositionEvent + isComposing 事件级验证）。
+- 收尾动作按终验指令执行：停止 4397 临时服务、关闭 ego-browser 任务空间，删除临时虚构样板、临时软链与 `.tmp/legion-final-charlie` 工作树，仅保留 `.tmp/legion-final-charlie-evidence/`；根分支快进后另跑 `npm test` 与 `npm run build:web` 复核。
