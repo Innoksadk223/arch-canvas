@@ -8,6 +8,7 @@
  */
 import { computeEdgeCenter } from './edgeGeometry.js';
 import { estimateNodeSize } from './cardTypes.js';
+import { applyPortOffset } from './portFanout.js';
 
 export const PILL_HEIGHT = 26;
 export const PILL_GAP = 6;
@@ -147,11 +148,20 @@ export function buildNodeObstacles({ nodes, positions, nodeSizes, layoutDir }) {
   return { rects, ports };
 }
 
+function pickEdgePortOffsets(portOffsets, edgeId) {
+  if (!portOffsets || typeof portOffsets !== 'object') return null;
+  if ('sourceOffset' in portOffsets || 'targetOffset' in portOffsets) return portOffsets;
+  if (edgeId != null && portOffsets[edgeId] && typeof portOffsets[edgeId] === 'object') return portOffsets[edgeId];
+  return null;
+}
+
 /**
  * 估算某条边在默认/弯折后的曲线中点（流坐标）。
  * 端点按节点矩形边缘的中部估算（与 React Flow 实测手柄坐标相差 ≤ 2px，仅用于落位参考点）。
+ * portOffsets 为可选的该边端口偏移（来自 computePortFanout，也兼容按 edgeId 索引的整表）；
+ * 省略或为 0 时保持旧结果逐位不变。
  */
-export function estimateEdgeAnchor({ edge, nodesById, positions, nodeSizes, layoutDir, bend }) {
+export function estimateEdgeAnchor({ edge, nodesById, positions, nodeSizes, layoutDir, bend, portOffsets }) {
   const sNode = nodesById.get(edge.source);
   const tNode = nodesById.get(edge.target);
   const sp = positions[edge.source];
@@ -178,6 +188,21 @@ export function estimateEdgeAnchor({ edge, nodesById, positions, nodeSizes, layo
       targetY: tp.y + tSize.height / 2,
       targetPosition: 'left',
     };
+  }
+  const resolvedOffsets = pickEdgePortOffsets(portOffsets, edge && edge.id);
+  if (resolvedOffsets) {
+    const sourceOffset = Number(resolvedOffsets.sourceOffset);
+    const targetOffset = Number(resolvedOffsets.targetOffset);
+    if (Number.isFinite(sourceOffset) && sourceOffset !== 0) {
+      const source = applyPortOffset({ x: endpoints.sourceX, y: endpoints.sourceY }, sourceOffset, endpoints.sourcePosition);
+      endpoints.sourceX = source.x;
+      endpoints.sourceY = source.y;
+    }
+    if (Number.isFinite(targetOffset) && targetOffset !== 0) {
+      const target = applyPortOffset({ x: endpoints.targetX, y: endpoints.targetY }, targetOffset, endpoints.targetPosition);
+      endpoints.targetX = target.x;
+      endpoints.targetY = target.y;
+    }
   }
   const center = computeEdgeCenter({ ...endpoints, bend });
   return { x: center.centerX, y: center.centerY, ...endpoints };
@@ -357,7 +382,10 @@ export function computeBoardLabelLayout({
   selection,
   editingEdgeId,
   pillSizes,
+  portFanout,
+  portOffsets,
 }) {
+  const fanoutMap = portFanout || portOffsets || null;
   const meta = buildPillMeta({ edges, positions, selection, editingEdgeId });
   const nodesById = new Map((nodes || []).map((n) => [n.id, n]));
   const obstacles = buildNodeObstacles({ nodes, positions, nodeSizes, layoutDir });
@@ -374,6 +402,7 @@ export function computeBoardLabelLayout({
       nodeSizes,
       layoutDir,
       bend: edgeBends ? edgeBends[edge.id] : null,
+      portOffsets: fanoutMap && fanoutMap[edge.id] ? fanoutMap[edge.id] : null,
     });
     if (!anchor) continue;
     if (m.editing) {

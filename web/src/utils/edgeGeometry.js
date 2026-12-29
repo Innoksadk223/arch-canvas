@@ -1,6 +1,7 @@
 /**
  * 连线几何：默认贝塞尔（与 @xyflow/system getBezierPath(curvature=0.3) 完全一致的公式）
- * + 可选手动弯折（拖动线身掰弯走线）。
+ * + 可选手动弯折（拖动线身掰弯走线）
+ * + 可选端口沿边轴错开（多边汇聚扇出，portOffsets 默认 0 时与旧输出逐位一致）。
  *
  * 弯折模型：
  *   bend = { dx, dy } 表示曲线 t=0.5 中点相对默认贝塞尔中点的流坐标偏移。
@@ -8,6 +9,7 @@
  *     B_bent(t) = B_default(t) + 4·t·(1-t)·bend
  *   t=0.5 时偏移恰好等于 bend，且曲线仍平滑，两端锚点不动。
  */
+import { applyPortOffset } from './portFanout.js';
 
 export const EDGE_CURVATURE = 0.3;
 export const BEND_MIN_DT = 0.12; // 拖拽参数 t 的下限（免得太靠近端点时放大倍数过大）
@@ -32,6 +34,25 @@ function controlFor(pos, x1, y1, x2, y2, curvature) {
   }
 }
 
+function normalizePortOffsets(portOffsets) {
+  if (!portOffsets || typeof portOffsets !== 'object') return null;
+  const sourceRaw = Number(portOffsets.sourceOffset);
+  const targetRaw = Number(portOffsets.targetOffset);
+  const sourceOffset = Number.isFinite(sourceRaw) ? sourceRaw : 0;
+  const targetOffset = Number.isFinite(targetRaw) ? targetRaw : 0;
+  if (sourceOffset === 0 && targetOffset === 0) return null;
+  return { sourceOffset, targetOffset };
+}
+
+/** 按边所在侧把端口偏移应用到两端锚点；无偏移时原样返回，保持旧算术路径逐位不变 */
+function resolveEdgeAnchors({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, portOffsets }) {
+  const offsets = normalizePortOffsets(portOffsets);
+  if (!offsets) return { sourceX, sourceY, targetX, targetY };
+  const source = applyPortOffset({ x: sourceX, y: sourceY }, offsets.sourceOffset, sourcePosition);
+  const target = applyPortOffset({ x: targetX, y: targetY }, offsets.targetOffset, targetPosition);
+  return { sourceX: source.x, sourceY: source.y, targetX: target.x, targetY: target.y };
+}
+
 /** 规范化弯折数据：非法/近似为零返回 null */
 export function normalizeBend(bend) {
   if (!bend || typeof bend !== 'object') return null;
@@ -53,13 +74,37 @@ export function defaultBezierControls({
   sourcePosition,
   targetPosition,
   curvature = EDGE_CURVATURE,
+  portOffsets = null,
 }) {
-  const [c1x, c1y] = controlFor(sourcePosition, sourceX, sourceY, targetX, targetY, curvature);
-  const [c2x, c2y] = controlFor(targetPosition, targetX, targetY, sourceX, sourceY, curvature);
+  const anchors = resolveEdgeAnchors({
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    portOffsets,
+  });
+  const [c1x, c1y] = controlFor(
+    sourcePosition,
+    anchors.sourceX,
+    anchors.sourceY,
+    anchors.targetX,
+    anchors.targetY,
+    curvature,
+  );
+  const [c2x, c2y] = controlFor(
+    targetPosition,
+    anchors.targetX,
+    anchors.targetY,
+    anchors.sourceX,
+    anchors.sourceY,
+    curvature,
+  );
   return { c1x, c1y, c2x, c2y };
 }
 
-/** 三次贝塞尔控制点与 t=0.5 中心（含弯折偏移） */
+/** 三次贝塞尔控制点与 t=0.5 中心（含弯折偏移与可选端口偏移） */
 function computeEdgeParts({
   sourceX,
   sourceY,
@@ -69,8 +114,26 @@ function computeEdgeParts({
   targetPosition,
   bend = null,
   curvature = EDGE_CURVATURE,
+  portOffsets = null,
 }) {
-  const base = defaultBezierControls({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, curvature });
+  const anchors = resolveEdgeAnchors({
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    portOffsets,
+  });
+  const base = defaultBezierControls({
+    sourceX: anchors.sourceX,
+    sourceY: anchors.sourceY,
+    targetX: anchors.targetX,
+    targetY: anchors.targetY,
+    sourcePosition,
+    targetPosition,
+    curvature,
+  });
   const b = normalizeBend(bend);
   const shiftX = b ? (b.dx * 4) / 3 : 0;
   const shiftY = b ? (b.dy * 4) / 3 : 0;
@@ -79,9 +142,21 @@ function computeEdgeParts({
   const c2x = base.c2x + shiftX;
   const c2y = base.c2y + shiftY;
   // 与 getBezierEdgeCenter 同公式：三次贝塞尔 t=0.5 点
-  const centerX = sourceX * 0.125 + c1x * 0.375 + c2x * 0.375 + targetX * 0.125;
-  const centerY = sourceY * 0.125 + c1y * 0.375 + c2y * 0.375 + targetY * 0.125;
-  return { b, c1x, c1y, c2x, c2y, centerX, centerY };
+  const centerX = anchors.sourceX * 0.125 + c1x * 0.375 + c2x * 0.375 + anchors.targetX * 0.125;
+  const centerY = anchors.sourceY * 0.125 + c1y * 0.375 + c2y * 0.375 + anchors.targetY * 0.125;
+  return {
+    b,
+    c1x,
+    c1y,
+    c2x,
+    c2y,
+    centerX,
+    centerY,
+    sourceX: anchors.sourceX,
+    sourceY: anchors.sourceY,
+    targetX: anchors.targetX,
+    targetY: anchors.targetY,
+  };
 }
 
 /** 只要曲线中心点（标签锚点用，免去路径字符串拼接） */
@@ -103,8 +178,21 @@ export function computeEdgeGeometry({
   targetPosition,
   bend = null,
   curvature = EDGE_CURVATURE,
+  portOffsets = null,
 }) {
-  const { b, c1x, c1y, c2x, c2y, centerX, centerY } = computeEdgeParts({
+  const {
+    b,
+    c1x,
+    c1y,
+    c2x,
+    c2y,
+    centerX,
+    centerY,
+    sourceX: anchorSourceX,
+    sourceY: anchorSourceY,
+    targetX: anchorTargetX,
+    targetY: anchorTargetY,
+  } = computeEdgeParts({
     sourceX,
     sourceY,
     targetX,
@@ -113,13 +201,14 @@ export function computeEdgeGeometry({
     targetPosition,
     bend,
     curvature,
+    portOffsets,
   });
   return {
-    path: `M${sourceX},${sourceY} C${c1x},${c1y} ${c2x},${c2y} ${targetX},${targetY}`,
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
+    path: `M${anchorSourceX},${anchorSourceY} C${c1x},${c1y} ${c2x},${c2y} ${anchorTargetX},${anchorTargetY}`,
+    sourceX: anchorSourceX,
+    sourceY: anchorSourceY,
+    targetX: anchorTargetX,
+    targetY: anchorTargetY,
     centerX,
     centerY,
     c1x,
@@ -380,11 +469,38 @@ export function bendFromPointer({
   x,
   y,
   curvature = EDGE_CURVATURE,
+  portOffsets = null,
 }) {
   const tt = clampGrabT(t);
-  const base = defaultBezierControls({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, curvature });
+  const anchors = resolveEdgeAnchors({
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    portOffsets,
+  });
+  const base = defaultBezierControls({
+    sourceX: anchors.sourceX,
+    sourceY: anchors.sourceY,
+    targetX: anchors.targetX,
+    targetY: anchors.targetY,
+    sourcePosition,
+    targetPosition,
+    curvature,
+  });
   const def = cubicPointAt(
-    { sourceX, sourceY, targetX, targetY, c1x: base.c1x, c1y: base.c1y, c2x: base.c2x, c2y: base.c2y },
+    {
+      sourceX: anchors.sourceX,
+      sourceY: anchors.sourceY,
+      targetX: anchors.targetX,
+      targetY: anchors.targetY,
+      c1x: base.c1x,
+      c1y: base.c1y,
+      c2x: base.c2x,
+      c2y: base.c2y,
+    },
     tt,
   );
   const w = 4 * tt * (1 - tt);
