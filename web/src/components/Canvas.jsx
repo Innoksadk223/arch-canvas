@@ -16,6 +16,7 @@ import { FIT_PADDING } from '../utils/viewport.js';
 import { setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
 import { computeBoardLabelLayout } from '../utils/labelLayout.js';
 import { estimateNodeSize } from '../utils/cardTypes.js';
+import { getCanvasBgConfig, useCanvasBg } from '../utils/canvasBackground.js';
 
 const NODE_TYPES = { arch: ArchNode };
 const EDGE_TYPES = { arch: ArchEdge };
@@ -105,6 +106,8 @@ export default function Canvas({ store }) {
   const updateNodeInternals = useUpdateNodeInternals();
   const storeRef = useRef(store);
   storeRef.current = store;
+  const canvasBg = useCanvasBg();
+  const canvasBgConfig = getCanvasBgConfig(canvasBg);
 
   const {
     doc,
@@ -1044,13 +1047,23 @@ export default function Canvas({ store }) {
         ariaLabelConfig={ARIA_LABEL_CONFIG}
         className={`arch-flow${isPanMode ? ' is-pan-mode' : ''}${isPanning ? ' is-panning' : ''}`.trim()}
       >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={22}
-          size={1.4}
-          color="var(--bg-dot)"
-          bgColor="transparent"
-        />
+        {canvasBgConfig.variant !== 'solid' && (
+          <Background
+            key={canvasBgConfig.key}
+            variant={
+              canvasBgConfig.variant === 'lines'
+                ? BackgroundVariant.Lines
+                : canvasBgConfig.variant === 'cross'
+                  ? BackgroundVariant.Cross
+                  : BackgroundVariant.Dots
+            }
+            gap={canvasBgConfig.gap}
+            size={canvasBgConfig.size}
+            lineWidth={canvasBgConfig.lineWidth || undefined}
+            color={`var(${canvasBgConfig.colorVar})`}
+            bgColor="transparent"
+          />
+        )}
       </ReactFlow>
 
       {isPanMode && (

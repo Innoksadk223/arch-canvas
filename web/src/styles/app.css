@@ -17,7 +17,7 @@
   background-color: var(--bg-canvas);
   background-image: var(--bg-canvas-grain);
   color: var(--ink-1);
-  transition: background-color var(--dur-slow) var(--ease-out);
+  transition: background-color var(--dur-switch) var(--ease-out);
 }
 
 .canvas-stage {
@@ -262,8 +262,8 @@
   box-shadow: var(--shadow-tab);
   will-change: transform, width;
   transition:
-    transform var(--dur-slow) var(--ease-spring),
-    width var(--dur-slow) var(--ease-spring),
+    transform var(--dur-switch) var(--ease-spring-soft),
+    width var(--dur-switch) var(--ease-spring-soft),
     background-color var(--dur-base) var(--ease-out),
     border-color var(--dur-base) var(--ease-out);
 }
@@ -3130,6 +3130,7 @@
   position: absolute;
   pointer-events: all;
   appearance: none;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -3151,6 +3152,14 @@
     color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-base) var(--ease-out);
+}
+
+/* 透明扩展命中区：视觉尺寸不变，密集标签也更容易点中 */
+.edge-label-pill::before {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+  border-radius: inherit;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -3182,7 +3191,7 @@
 }
 
 @media (hover: hover) {
-  .edge-label-pill:hover {
+  .edge-label-pill:not(.is-selected):hover {
     border-color: var(--accent);
     color: var(--accent);
     background: var(--surface-card-hover);
@@ -3190,11 +3199,17 @@
   }
 }
 
-.edge-label-pill.is-selected {
+.edge-label-pill.is-selected,
+.edge-label-pill.is-selected:focus-visible {
   border-color: var(--accent);
   color: var(--accent);
   background: var(--surface-card-hover);
   box-shadow: 0 0 0 3.5px var(--accent-soft), var(--shadow-label);
+}
+
+.edge-label-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .edge-label-pill.is-empty {
@@ -3206,7 +3221,7 @@
 
 /* 悬停联动高亮：悬停连线（或同组连线）时，对应关系标签同步亮起；悬停标签自身也走这一态。
    用强调色描边 + 淡强调底色 + 外圈光晕，尺寸与位置不变，连线密集时也一眼能配对。 */
-.edge-label-pill.is-hovered {
+.edge-label-pill.is-hovered:not(.is-selected) {
   border-style: solid;
   border-color: var(--accent);
   color: var(--accent);
@@ -3214,7 +3229,7 @@
   box-shadow: 0 0 0 3.5px var(--accent-soft-strong), var(--shadow-label);
 }
 
-.edge-label-pill.is-hovered .edge-label-count {
+.edge-label-pill.is-hovered:not(.is-selected) .edge-label-count {
   color: var(--accent-ink);
   background: var(--accent);
 }
@@ -6734,5 +6749,230 @@
   .multi-form-option:active,
   .multi-color-btn:active {
     transform: none;
+  }
+}
+
+/* ---------- 12) 外观背景面板、焦点与按压状态收口 ---------- */
+.appearance-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(316px, calc(100vw - 20px));
+  max-width: none;
+  padding: 12px;
+  background: var(--surface-chrome-solid);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--border-mid);
+  border-radius: 14px;
+  box-shadow: var(--shadow-dialog);
+  color: var(--ink-1);
+  overflow: visible;
+  z-index: var(--z-chrome);
+  transform-origin: top right;
+}
+
+@supports not selector(:popover-open) {
+  .appearance-popover {
+    display: none;
+  }
+  .appearance-popover.is-open {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .appearance-popover:is(:popover-open, .is-open) {
+    animation: popoverIn var(--dur-switch) var(--ease-out) both;
+  }
+}
+
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.appearance-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 2px 9px;
+}
+
+.appearance-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-1);
+  letter-spacing: 0.01em;
+}
+
+.appearance-note {
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.bg-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.bg-option {
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border-hair);
+  border-radius: 11px;
+  background: var(--surface-card);
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .bg-option:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-card-hover);
+  }
+}
+
+.bg-option:active {
+  transform: scale(0.98);
+}
+
+.bg-option.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.bg-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bg-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 84 / 48;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--border-hair);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+}
+
+.bg-thumb svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bg-option-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 0 2px 2px;
+}
+
+.bg-option-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.bg-option-hint {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bg-option-check {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-chrome-solid);
+  color: var(--accent);
+  border: 1px solid var(--border-hair);
+  opacity: 0.52;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.bg-option.is-active .bg-option-check {
+  opacity: 1;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+.appearance-error {
+  margin: 9px 2px 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+/* 按压反馈约 80ms：仅按下瞬间加速，松开回落到原有过渡 */
+:where(.icon-btn, .ai-btn, .theme-btn, .dock-btn, .mode-btn, .bg-option, .quick-chip, .sync-pill, .task-check, .btn, .node-point-add, .node-compare-add):not(:disabled):active {
+  transition-duration: var(--dur-press);
+}
+
+/* 焦点可见：所有可交互控件统一清晰描边 */
+.icon-btn:focus-visible,
+.ai-btn:focus-visible,
+.theme-btn:focus-visible,
+.dock-btn:focus-visible,
+.sync-pill:focus-visible,
+.quick-chip:focus-visible,
+.bg-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 工具栏层次：主操作（新增卡片）略重，其余控件降一档明度与字重 */
+.dock-btn-add {
+  color: var(--ink-1);
+  font-weight: 620;
+  padding-inline: 11px 12px;
+}
+.right-cluster .ai-btn:not(.accent-btn):not(.is-active) {
+  font-weight: 500;
+}
+.right-cluster .sync-pill {
+  box-shadow: none;
+}
+@media (hover: hover) {
+  .right-cluster .sync-pill:hover {
+    box-shadow: none;
   }
 }

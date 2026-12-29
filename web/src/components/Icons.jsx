@@ -498,3 +498,12 @@ export function SearchIcon({ size = 14, className = '' }) {
     </Svg>
   );
 }
+
+export function BackgroundIcon({ size = 16, className = '' }) {
+  return (
+    <Svg size={size} className={className}>
+      <rect x="4" y="4" width="16" height="16" rx="3.2" />
+      <path d="M9.1 8.2h.01M14.9 8.2h.01M9.1 12h.01M14.9 12h.01M9.1 15.8h.01M14.9 15.8h.01" strokeWidth="2.6" />
+    </Svg>
+  );
+}

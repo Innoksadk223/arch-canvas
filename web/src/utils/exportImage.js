@@ -9,6 +9,8 @@
  * 3. SVG 直接作为文件下载；PNG 由同一份 SVG 字符串经 Image + canvas 光栅化，默认 2×（超大画布自动降比例）。
  */
 
+import { getCanvasBgConfig, getCanvasBgMode } from './canvasBackground.js';
+
 const EXPORT_PADDING = 56;
 const DOT_GAP = 22;
 const DOT_RADIUS = 0.7;
@@ -117,34 +119,45 @@ function readViewport(vpEl) {
   return { x, y, zoom };
 }
 
-/** 从当前 React Flow 背景 pattern / circle 读取点阵几何，并按实时视口缩放换算回画布世界坐标；读取失败才用常量回退 */
-function readDotGeometry(flowEl, zoom) {
-  let gap = DOT_GAP;
-  let radius = DOT_RADIUS;
+/**
+ * 读取当前底纹的真实几何（pattern 已按视口缩放），换算回画布世界坐标；
+ * 读取失败时回退到 canvasBackground 的配置常量，保证导出底纹与页面所选模式一致。
+ */
+function readBackgroundPattern(flowEl, zoom, cfg) {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const fallback = {
+    key: cfg.key,
+    variant: cfg.variant,
+    gap: cfg.gap,
+    radius: cfg.size / 2,
+    lineWidth: cfg.lineWidth / safeZoom,
+    arm: cfg.size / 2,
+  };
+  if (cfg.variant === 'solid') return { ...fallback, gap: 0, radius: 0, lineWidth: 0, arm: 0 };
   try {
     const background = flowEl.querySelector('.react-flow__background');
     const pattern = background ? background.querySelector('pattern') : flowEl.querySelector('pattern');
-    if (pattern) {
-      const width = px(pattern.getAttribute('width'), NaN);
-      const height = px(pattern.getAttribute('height'), NaN);
-      const rawGap = Number.isFinite(width) && width > 0 ? width : height;
-      if (Number.isFinite(rawGap) && rawGap > 0) {
-        const logicalGap = rawGap / zoom;
-        if (Number.isFinite(logicalGap) && logicalGap > 0) gap = logicalGap;
-      }
-      const circle = pattern.querySelector('circle.react-flow__background-pattern, circle');
-      if (circle) {
-        const rawRadius = px(circle.getAttribute('r'), NaN);
-        if (Number.isFinite(rawRadius) && rawRadius > 0) {
-          const logicalRadius = rawRadius / zoom;
-          if (Number.isFinite(logicalRadius) && logicalRadius > 0) radius = logicalRadius;
-        }
-      }
+    if (!pattern) return fallback;
+    const width = px(pattern.getAttribute('width'), NaN);
+    const height = px(pattern.getAttribute('height'), NaN);
+    const rawGap = Number.isFinite(width) && width > 0 ? width : height;
+    const gap = Number.isFinite(rawGap) && rawGap > 0 ? rawGap / safeZoom : fallback.gap;
+    const circle = pattern.querySelector('circle.react-flow__background-pattern, circle');
+    const pathEl = pattern.querySelector('path.react-flow__background-pattern, path');
+    let radius = fallback.radius;
+    let lineWidth = fallback.lineWidth;
+    if (circle) {
+      const rawRadius = px(circle.getAttribute('r'), NaN);
+      if (Number.isFinite(rawRadius) && rawRadius > 0) radius = rawRadius / safeZoom;
     }
+    if (pathEl) {
+      const rawStroke = px(pathEl.getAttribute('stroke-width'), NaN);
+      if (Number.isFinite(rawStroke) && rawStroke > 0) lineWidth = rawStroke / safeZoom;
+    }
+    return { ...fallback, gap, radius, lineWidth };
   } catch {
-    /* 读取失败时沿用默认点阵常量 */
+    return fallback;
   }
-  return { gap, radius };
 }
 
 function resolveRadius(borderRadius, width, height) {
@@ -432,7 +445,8 @@ function collectSnapshot(root) {
   const flowRect = flowEl.getBoundingClientRect();
   const vp = readViewport(vpEl);
   const zoom = vp.zoom;
-  const dotGeometry = readDotGeometry(flowEl, zoom);
+  const bgConfig = getCanvasBgConfig(getCanvasBgMode());
+  const bgPattern = readBackgroundPattern(flowEl, zoom, bgConfig);
 
   const mapViewportPoint = (sx, sy) => ({
     x: (sx - flowRect.left - vp.x) / zoom,
@@ -443,6 +457,8 @@ function collectSnapshot(root) {
   const tokens = {
     bgCanvas: readToken(rootStyle, '--bg-canvas', '#f3efe6'),
     bgDot: readToken(rootStyle, '--bg-dot', 'rgba(48, 43, 35, 0.145)'),
+    bgGrid: readToken(rootStyle, '--bg-grid', 'rgba(48, 43, 35, 0.085)'),
+    bgCross: readToken(rootStyle, '--bg-cross', 'rgba(48, 43, 35, 0.2)'),
     surfaceCard: readToken(rootStyle, '--surface-card', '#fcfaf5'),
     surfaceCardHover: readToken(rootStyle, '--surface-card-hover', '#fffefb'),
     surfaceChromeSolid: readToken(rootStyle, '--surface-chrome-solid', '#fcfaf5'),
@@ -780,34 +796,31 @@ function collectSnapshot(root) {
     const d = basePath.getAttribute('d') || '';
     if (!d) continue;
     const baseStyle = getComputedStyle(basePath);
-    const baseSelected = basePath.classList.contains('is-selected') || Boolean(edgeEl.querySelector('.arch-edge-path.is-selected'));
-    const stroke = baseSelected ? tokens.edge : baseStyle.stroke || tokens.edge;
-    const strokeWidth = baseSelected ? 1.75 : px(baseStyle.strokeWidth, 1.75);
+    const stroke = baseStyle.stroke || tokens.edge;
+    const strokeWidth = px(baseStyle.strokeWidth, 1.75);
     const strokeLinecap = baseStyle.strokeLinecap || 'round';
 
     let flow = null;
     const flowPath = edgeEl.querySelector('path.arch-edge-flow');
     if (flowPath && flowPath.classList.contains('is-primary')) {
       const flowStyle = getComputedStyle(flowPath);
-      const flowSelected = flowPath.classList.contains('is-selected');
       flow = {
         d,
-        stroke: flowSelected ? tokens.edgeFlow : flowStyle.stroke || tokens.edgeFlow,
-        strokeWidth: flowSelected ? 1.9 : px(flowStyle.strokeWidth, 1.9),
+        stroke: flowStyle.stroke || tokens.edgeFlow,
+        strokeWidth: px(flowStyle.strokeWidth, 1.9),
         strokeLinecap: flowStyle.strokeLinecap || 'round',
         dash: flowStyle.strokeDasharray && flowStyle.strokeDasharray !== 'none' ? flowStyle.strokeDasharray : '5 15',
-        opacity: flowSelected ? 0.42 : px(flowStyle.opacity, 0.42) || 0.42,
+        opacity: px(flowStyle.opacity, 0.26),
       };
     }
 
     // 开放 V 形箭头：按渲染后的真实 path 导出，保证方向、切线角度与三主题颜色一致
     const arrows = Array.from(edgeEl.querySelectorAll('path.arch-edge-arrow')).map((arrowEl) => {
       const arrowStyle = getComputedStyle(arrowEl);
-      const arrowSelected = arrowEl.classList.contains('is-selected');
       return {
         d: arrowEl.getAttribute('d') || '',
-        stroke: arrowStyle.stroke || (arrowSelected ? tokens.accent : tokens.edge),
-        strokeWidth: px(arrowStyle.strokeWidth, arrowSelected ? 2.4 : 1.75),
+        stroke: arrowStyle.stroke || tokens.edge,
+        strokeWidth: px(arrowStyle.strokeWidth, 1.75),
         strokeLinecap: arrowStyle.strokeLinecap || 'round',
         strokeLinejoin: arrowStyle.strokeLinejoin || 'round',
       };
@@ -819,6 +832,8 @@ function collectSnapshot(root) {
       const lineEl = leaderEl.querySelector('line');
       const circleEl = leaderEl.querySelector('circle');
       if (lineEl) {
+        const lineStyle = getComputedStyle(lineEl);
+        const circleStyle = circleEl ? getComputedStyle(circleEl) : null;
         leader = {
           x1: px(lineEl.getAttribute('x1')),
           y1: px(lineEl.getAttribute('y1')),
@@ -828,10 +843,10 @@ function collectSnapshot(root) {
           cy: circleEl ? px(circleEl.getAttribute('cy')) : 0,
           r: circleEl ? px(circleEl.getAttribute('r'), 2.4) : 0,
           hasCircle: Boolean(circleEl),
-          lineColor: tokens.edge,
-          lineOpacity: 0.72,
-          circleFill: tokens.surfaceCard,
-          circleStroke: tokens.edgeHover,
+          lineColor: lineStyle.stroke || tokens.edge,
+          lineOpacity: px(lineStyle.opacity, 0.72),
+          circleFill: (circleStyle && circleStyle.fill) || tokens.surfaceCard,
+          circleStroke: (circleStyle && circleStyle.stroke) || tokens.edgeHover,
         };
       }
     }
@@ -857,35 +872,20 @@ function collectSnapshot(root) {
     const box = mapScreenRect(pillEl.getBoundingClientRect(), mapViewportPoint, zoom);
     if (box.width < 1 || box.height < 1) continue;
     const style = getComputedStyle(pillEl);
-    const selected = pillEl.classList.contains('is-selected');
-    const fill = selected ? tokens.surfaceCardHover : style.backgroundColor || tokens.surfaceChromeSolid;
-    const borderColor = selected ? tokens.borderMid : style.borderTopColor || tokens.borderMid;
+    const fill = style.backgroundColor || tokens.surfaceChromeSolid;
+    const borderColor = style.borderTopColor || tokens.borderMid;
     const borderWidth = px(style.borderTopWidth, 1);
     const radius = resolveRadius(style.borderRadius, box.width, box.height);
 
     const textEl = pillEl.querySelector('.edge-label-text') || pillEl;
-    let textLines = mapLinesToWorld(collectScreenLines(textEl), mapViewportPoint, zoom);
-    if (selected) {
-      textLines = textLines.map((line) => ({
-        ...line,
-        style: { ...line.style, color: tokens.ink2 },
-        runs: (line.runs || []).map((run) => ({ ...run, style: { ...run.style, color: tokens.ink2 } })),
-      }));
-    }
+    const textLines = mapLinesToWorld(collectScreenLines(textEl), mapViewportPoint, zoom);
 
     const countEl = pillEl.querySelector('.edge-label-count');
     let count = null;
     if (countEl) {
       const countBox = mapScreenRect(countEl.getBoundingClientRect(), mapViewportPoint, zoom);
       const countStyle = getComputedStyle(countEl);
-      let countLines = mapLinesToWorld(collectScreenLines(countEl), mapViewportPoint, zoom);
-      if (selected) {
-        countLines = countLines.map((line) => ({
-          ...line,
-          style: { ...line.style, color: tokens.accent },
-          runs: (line.runs || []).map((run) => ({ ...run, style: { ...run.style, color: tokens.accent } })),
-        }));
-      }
+      const countLines = mapLinesToWorld(collectScreenLines(countEl), mapViewportPoint, zoom);
       count = {
         ...countBox,
         radius: resolveRadius(countStyle.borderRadius, countBox.width, countBox.height),
@@ -940,8 +940,7 @@ function collectSnapshot(root) {
       shadowColor,
       cardShadowOpacity,
       pillShadowOpacity,
-      dotGap: dotGeometry.gap,
-      dotRadius: dotGeometry.radius,
+      bg: bgPattern,
     },
   };
 }
@@ -1218,19 +1217,33 @@ function buildSvg(snapshot, outputSize) {
   const { bounds, tokens, nodes, edges, labels, theme } = snapshot;
   const width = outputSize ? outputSize.width : bounds.width;
   const height = outputSize ? outputSize.height : bounds.height;
+  const bg = theme.bg || { key: 'dots', variant: 'dots', gap: DOT_GAP, radius: DOT_RADIUS, lineWidth: 0, arm: 0 };
+  const bgGap = bg.gap > 0 ? bg.gap : DOT_GAP;
+  const bgHalf = bgGap / 2;
+  let bgPatternDef = '';
+  if (bg.variant === 'dots') {
+    bgPatternDef = `<pattern id="arch-export-bg" width="${fmt(bgGap)}" height="${fmt(bgGap)}" patternUnits="userSpaceOnUse"><circle cx="${fmt(bgHalf)}" cy="${fmt(bgHalf)}" r="${fmt(bg.radius)}" fill="${escapeAttr(tokens.bgDot)}"/></pattern>`;
+  } else if (bg.variant === 'lines') {
+    bgPatternDef = `<pattern id="arch-export-bg" width="${fmt(bgGap)}" height="${fmt(bgGap)}" patternUnits="userSpaceOnUse"><path d="M${fmt(bgHalf)} 0V${fmt(bgGap)}M0 ${fmt(bgHalf)}H${fmt(bgGap)}" fill="none" stroke="${escapeAttr(tokens.bgGrid)}" stroke-width="${fmt(bg.lineWidth)}"/></pattern>`;
+  } else if (bg.variant === 'cross') {
+    const arm = Math.max(1, bg.arm || 2.5);
+    bgPatternDef = `<pattern id="arch-export-bg" width="${fmt(bgGap)}" height="${fmt(bgGap)}" patternUnits="userSpaceOnUse"><path d="M${fmt(bgHalf)} ${fmt(bgHalf - arm)}V${fmt(bgHalf + arm)}M${fmt(bgHalf - arm)} ${fmt(bgHalf)}H${fmt(bgHalf + arm)}" fill="none" stroke="${escapeAttr(tokens.bgCross)}" stroke-width="${fmt(bg.lineWidth)}" stroke-linecap="round"/></pattern>`;
+  }
   const defs = [
     `<filter id="arch-export-card-shadow" x="-30%" y="-30%" width="160%" height="190%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="${escapeAttr(theme.shadowColor)}" flood-opacity="${fmt(theme.cardShadowOpacity)}"/></filter>`,
     `<filter id="arch-export-pill-shadow" x="-30%" y="-40%" width="160%" height="200%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="${escapeAttr(theme.shadowColor)}" flood-opacity="${fmt(theme.pillShadowOpacity)}"/></filter>`,
-    `<pattern id="arch-export-dots" width="${fmt(theme.dotGap)}" height="${fmt(theme.dotGap)}" patternUnits="userSpaceOnUse"><circle cx="${fmt(theme.dotGap / 2)}" cy="${fmt(theme.dotGap / 2)}" r="${fmt(theme.dotRadius)}" fill="${escapeAttr(tokens.bgDot)}"/></pattern>`,
+    ...(bgPatternDef ? [bgPatternDef] : []),
   ];
 
   const parts = [];
   parts.push(
     `<rect x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" height="${fmt(bounds.height)}" fill="${escapeAttr(tokens.bgCanvas)}"/>`,
   );
-  parts.push(
-    `<rect x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" height="${fmt(bounds.height)}" fill="url(#arch-export-dots)"/>`,
-  );
+  if (bgPatternDef) {
+    parts.push(
+      `<rect x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" height="${fmt(bounds.height)}" fill="url(#arch-export-bg)"/>`,
+    );
+  }
   parts.push(`<g class="arch-export-edges">${edges.map(renderEdge).join('')}</g>`);
   parts.push(`<g class="arch-export-nodes">${nodes.map((node) => renderNode(node, tokens)).join('')}</g>`);
 

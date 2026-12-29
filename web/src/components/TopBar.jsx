@@ -20,6 +20,9 @@ import ExportDialog from './ExportDialog.jsx';
 import AiHelpDialog from './AiHelpDialog.jsx';
 import { formatUpdatedAt, isImeComposing } from '../utils/dom.js';
 import { filterBoardsForSwitcher, sortBoardsForSwitcher } from '../utils/boardPrefs.js';
+import useSlidingPill from '../hooks/useSlidingPill.js';
+import useAnchoredPopover from '../hooks/useAnchoredPopover.js';
+import AppearancePopover from './AppearancePopover.jsx';
 
 const SWITCHER_EXIT_MS = 130;
 
@@ -28,48 +31,6 @@ const THEME_OPTIONS = [
   { key: 'aluminum', label: '雾铝', hint: '雾铝工作台：阳极氧化银灰与冷静钴蓝', swatch: '#EDF0F4' },
   { key: 'nocturne', label: '夜灯', hint: '暗岩夜灯：深色石板桌面与暖黄铜', swatch: '#16181C' },
 ];
-
-/** 测量激活项相对容器的几何位置，驱动滑动药丸指示器（纯 CSS transform + 弹簧缓动） */
-function useSlidingPill(containerRef, activeKey, depsKey) {
-  const [pill, setPill] = useState({ left: 0, width: 0, ready: false });
-
-  const measure = useCallback(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const activeEl = container.querySelector('[data-pill-active="true"]');
-    if (!activeEl) {
-      setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
-      return;
-    }
-    const left = activeEl.offsetLeft;
-    const width = activeEl.offsetWidth;
-    setPill((prev) =>
-      prev.ready && prev.left === left && prev.width === width ? prev : { left, width, ready: width > 0 },
-    );
-  }, [containerRef]);
-
-  useLayoutEffect(() => {
-    measure();
-  }, [measure, activeKey, depsKey]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return undefined;
-    const onResize = () => measure();
-    window.addEventListener('resize', onResize);
-    let ro;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => measure());
-      ro.observe(container);
-    }
-    return () => {
-      window.removeEventListener('resize', onResize);
-      if (ro) ro.disconnect();
-    };
-  }, [containerRef, measure]);
-
-  return pill;
-}
 
 /** 顶部非对称漂浮栏：左侧方案标签页与方案操作，右侧材质主题切换、同步状态与 AI 协作按钮 */
 export default function TopBar({ store }) {
@@ -123,6 +84,14 @@ export default function TopBar({ store }) {
   const boardSwitcherOpen = switcherPhase === 'open';
   const boardSwitcherMounted = switcherPhase !== 'closed';
   const copyTimerRef = useRef(null);
+  const pathPop = useAnchoredPopover({
+    triggerRef: pathTriggerRef,
+    panelRef: pathPanelRef,
+    open: pathOpen,
+    setOpen: setPathOpen,
+    width: 460,
+    align: 'end',
+  });
 
   const isMac =
     typeof navigator !== 'undefined' &&
@@ -160,10 +129,6 @@ export default function TopBar({ store }) {
   const activeItemBoard = safeActiveIndex >= 0 ? filteredBoards[safeActiveIndex] : null;
   const rovingIsCurrent = Boolean(activeItemBoard && activeItemBoard.id === doc.id);
 
-  // 原生 Popover API（Baseline 2025-01）：支持时用 top layer + 原生 light dismiss，否则走下方受控降级
-  const nativePopover =
-    typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
-
   useEffect(
     () => () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
@@ -171,126 +136,10 @@ export default function TopBar({ store }) {
     [],
   );
 
-  /** 以触发按钮为锚点定位 popover：下方展开、右边缘对齐按钮，水平夹在视口内，空间不足时翻到上方 */
-  function positionPathPopover() {
-    const panel = pathPanelRef.current;
-    const trigger = pathTriggerRef.current;
-    if (!panel || !trigger) return;
-    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-    if (!vw || !vh) return;
-    const rect = trigger.getBoundingClientRect();
-    const panelWidth = Math.min(460, vw - 20);
-    let left = rect.right - panelWidth;
-    left = Math.max(10, Math.min(left, vw - panelWidth - 10));
-    let top = rect.bottom + 8;
-    panel.style.left = `${Math.round(left)}px`;
-    panel.style.top = `${Math.round(top)}px`;
-    const box = panel.getBoundingClientRect();
-    if (box.height > 0 && top + box.height > vh - 10) {
-      const above = rect.top - box.height - 8;
-      top = above >= 10 ? above : Math.max(10, vh - box.height - 10);
-      panel.style.top = `${Math.round(top)}px`;
-    }
-  }
-
-  /** 关闭后把焦点还给「保存位置」按钮（Esc / 点击外部都会回到这里） */
-  function restorePathFocus() {
-    const trigger = pathTriggerRef.current;
-    if (!trigger || document.activeElement === trigger) return;
-    try {
-      trigger.focus({ preventScroll: true });
-    } catch {
-      trigger.focus();
-    }
-  }
-
-  function togglePathPopover() {
-    // 原生 Popover API 由按钮上的 popovertarget 负责开合，避免「点外部先关、点击又重开」
-    if (nativePopover) return;
-    setPathOpen((open) => {
-      const next = !open;
-      if (next) requestAnimationFrame(() => positionPathPopover());
-      return next;
-    });
-  }
-
-  // 原生 popover：beforetoggle 同步展开态并先定位；toggle 在 light dismiss / Esc 关闭后归还焦点
-  useEffect(() => {
-    if (!nativePopover) return undefined;
-    const panel = pathPanelRef.current;
-    if (!panel) return undefined;
-    const onBeforeToggle = (event) => {
-      const open = event.newState === 'open';
-      setPathOpen(open);
-      if (open) positionPathPopover();
-    };
-    const onToggle = (event) => {
-      const open = event.newState === 'open';
-      setPathOpen(open);
-      if (open) positionPathPopover();
-      else restorePathFocus();
-    };
-    // 点击外部（light dismiss）时等本次点击的默认聚焦结束，再把焦点还给按钮
-    const onOutsidePointerDown = (event) => {
-      if (!panel.matches(':popover-open')) return;
-      const trigger = pathTriggerRef.current;
-      const target = event.target;
-      if (target instanceof Node && (panel.contains(target) || (trigger && trigger.contains(target)))) return;
-      setTimeout(() => restorePathFocus(), 0);
-    };
-    panel.addEventListener('beforetoggle', onBeforeToggle);
-    panel.addEventListener('toggle', onToggle);
-    document.addEventListener('pointerdown', onOutsidePointerDown, true);
-    const onViewportChange = () => {
-      if (panel.matches(':popover-open')) positionPathPopover();
-    };
-    window.addEventListener('resize', onViewportChange);
-    window.addEventListener('scroll', onViewportChange, true);
-    return () => {
-      panel.removeEventListener('beforetoggle', onBeforeToggle);
-      panel.removeEventListener('toggle', onToggle);
-      document.removeEventListener('pointerdown', onOutsidePointerDown, true);
-      window.removeEventListener('resize', onViewportChange);
-      window.removeEventListener('scroll', onViewportChange, true);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nativePopover]);
-
-  // 不支持原生 Popover 时的降级：点击外部 / Esc 关闭并归还焦点
-  useEffect(() => {
-    if (!pathOpen || nativePopover) return undefined;
-    const onPointerDown = (event) => {
-      const panel = pathPanelRef.current;
-      const trigger = pathTriggerRef.current;
-      const target = event.target;
-      if (panel && target instanceof Node && panel.contains(target)) return;
-      if (trigger && target instanceof Node && trigger.contains(target)) return;
-      setPathOpen(false);
-      setTimeout(() => restorePathFocus(), 0);
-    };
-    const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      setPathOpen(false);
-      restorePathFocus();
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathOpen, nativePopover]);
-
   // 展开期间路径异步就绪或切换方案时，重新对齐位置
   useEffect(() => {
-    if (!pathOpen) return;
-    positionPathPopover();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathOpen, saveLocation]);
+    if (pathOpen) pathPop.position();
+  }, [pathOpen, saveLocation, pathPop.position]);
 
   // ---------- 方案切换器浮层：定位、焦点、搜索、滑动高亮与键盘导航 ----------
   function positionSwitcherPopover() {
@@ -969,6 +818,8 @@ export default function TopBar({ store }) {
           })}
         </div>
 
+        <AppearancePopover />
+
         <button
           type="button"
           className={`sync-pill ${syncMod}`.trim()}
@@ -993,8 +844,8 @@ export default function TopBar({ store }) {
           aria-expanded={pathOpen}
           aria-controls="save-location-popover"
           aria-label="保存位置"
-          {...(nativePopover ? { popovertarget: 'save-location-popover' } : {})}
-          onClick={togglePathPopover}
+          {...(pathPop.nativePopover ? { popovertarget: 'save-location-popover' } : {})}
+          onClick={pathPop.toggle}
           title="查看当前方案的保存位置"
         >
           <FolderIcon size={15} />

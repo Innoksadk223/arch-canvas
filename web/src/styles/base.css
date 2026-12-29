@@ -154,7 +154,32 @@ kbd {
 
 .react-flow__background-pattern.dots {
   fill: var(--bg-dot);
-  transition: fill var(--dur-slow) var(--ease-out);
+  transition: fill var(--dur-switch) var(--ease-out);
+}
+
+.react-flow__background-pattern.lines {
+  stroke: var(--bg-grid);
+  transition: stroke var(--dur-switch) var(--ease-out);
+}
+
+.react-flow__background-pattern.cross {
+  stroke: var(--bg-cross);
+  transition: stroke var(--dur-switch) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__background {
+    animation: canvasBgIn var(--dur-switch) var(--ease-out) both;
+  }
+}
+
+@keyframes canvasBgIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .react-flow__node {
@@ -185,8 +210,8 @@ kbd {
     filter var(--dur-base) var(--ease-out);
 }
 
-.react-flow__edge:hover .react-flow__edge-path.arch-edge-path,
-.react-flow__edge-path.arch-edge-path.is-hovered {
+.react-flow__edge:hover .react-flow__edge-path.arch-edge-path:not(.is-selected),
+.react-flow__edge-path.arch-edge-path.is-hovered:not(.is-selected) {
   stroke: var(--edge-hover);
   stroke-width: 2.05;
 }
@@ -197,8 +222,8 @@ kbd {
 }
 
 /* 无向连线悬停/选中：不跑方向流光，只做纯净描边加亮与柔光 */
-.react-flow__edge:hover .react-flow__edge-path.arch-edge-path.direction-none,
-.react-flow__edge-path.arch-edge-path.direction-none.is-hovered,
+.react-flow__edge:hover .react-flow__edge-path.arch-edge-path.direction-none:not(.is-selected),
+.react-flow__edge-path.arch-edge-path.direction-none.is-hovered:not(.is-selected),
 .react-flow__edge-path.arch-edge-path.direction-none.is-selected {
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--edge-active) 32%, transparent));
 }
@@ -216,8 +241,8 @@ kbd {
     stroke-width var(--dur-base) var(--ease-out);
 }
 
-.react-flow__edge:hover .arch-edge-arrow,
-.arch-edge-arrow.is-hovered {
+.react-flow__edge:hover .arch-edge-arrow:not(.is-selected),
+.arch-edge-arrow.is-hovered:not(.is-selected) {
   stroke: var(--edge-hover);
   stroke-width: 2.05;
 }
@@ -225,6 +250,11 @@ kbd {
 .arch-edge-arrow.is-selected {
   stroke: var(--edge-active);
   stroke-width: 2.4;
+}
+
+.react-flow__edge.is-selected .arch-edge-arrow,
+.react-flow__edge.is-selected .react-flow__edge-path.arch-edge-path {
+  stroke: var(--edge-active);
 }
 
 /* 连线微流光：默认静止；仅悬停/选中呈现方向流光（主路径极淡 0.26 静态沉默） */
@@ -243,9 +273,9 @@ kbd {
   opacity: 0.26;
 }
 
-.react-flow__edge:hover .arch-edge-flow,
+.react-flow__edge:hover .arch-edge-flow:not(.is-selected),
 .arch-edge-flow.is-selected,
-.arch-edge-flow.is-hovered {
+.arch-edge-flow.is-hovered:not(.is-selected) {
   opacity: 0.85;
   stroke: var(--edge-active);
   stroke-width: 2.2;

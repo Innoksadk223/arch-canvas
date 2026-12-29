@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { useReactFlow, useViewport } from '@xyflow/react';
 import { FIT_PADDING } from '../utils/viewport.js';
+import useSlidingPill from '../hooks/useSlidingPill.js';
 import {
   TidyIcon,
   LayoutLRIcon,
@@ -14,48 +15,6 @@ import {
   MarqueeIcon,
   HandIcon,
 } from './Icons.jsx';
-
-/** 测量当前激活模式按钮的几何位置，驱动滑动胶囊（纯 CSS transform，配合弹簧缓动与 reduced-motion 降级） */
-function useSlidingPill(containerRef, activeKey, depsKey) {
-  const [pill, setPill] = useState({ left: 0, width: 0, ready: false });
-
-  const measure = useCallback(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const activeEl = container.querySelector('[data-pill-active="true"]');
-    if (!activeEl) {
-      setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
-      return;
-    }
-    const left = activeEl.offsetLeft;
-    const width = activeEl.offsetWidth;
-    setPill((prev) =>
-      prev.ready && prev.left === left && prev.width === width ? prev : { left, width, ready: width > 0 },
-    );
-  }, [containerRef]);
-
-  useLayoutEffect(() => {
-    measure();
-  }, [measure, activeKey, depsKey]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return undefined;
-    const onResize = () => measure();
-    window.addEventListener('resize', onResize);
-    let ro;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => measure());
-      ro.observe(container);
-    }
-    return () => {
-      window.removeEventListener('resize', onResize);
-      if (ro) ro.disconnect();
-    };
-  }, [containerRef, measure]);
-
-  return pill;
-}
 
 /** 底部悬浮工具条：选取/移动模式分段器、一键整理、自动排版（左→右 / 上→下）、撤销重做、增卡、缩放与适应画面 */
 export default function BottomDock({ store }) {

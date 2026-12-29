@@ -34,6 +34,8 @@
 
   /* 动效时长与弹簧曲线（先声明 cubic-bezier 回退，现代浏览器由 @supports 升级为物理 linear() 弹簧） */
   --dur-instant: 90ms;
+  --dur-press: 80ms;
+  --dur-switch: 180ms;
   --dur-fast: 150ms;
   --dur-base: 240ms;
   --dur-slow: 360ms;
@@ -57,6 +59,8 @@
   --bg-canvas-grain: radial-gradient(120% 90% at 18% 8%, rgba(255, 252, 246, 0.55), transparent 58%),
     radial-gradient(100% 80% at 86% 92%, rgba(214, 203, 184, 0.34), transparent 62%);
   --bg-dot: rgba(48, 43, 35, 0.145);
+  --bg-grid: rgba(48, 43, 35, 0.085);
+  --bg-cross: rgba(48, 43, 35, 0.2);
   --surface-card: #fcfaf5;
   --surface-card-hover: #fffefb;
   --surface-chrome: rgba(252, 250, 245, 0.86);
@@ -74,7 +78,7 @@
 
   --ink-1: #1f1d19;
   --ink-2: #555047;
-  --ink-3: #837c70;
+  --ink-3: #676157;
 
   --accent: #2c5f5d;
   --accent-hover: #244f4d;
@@ -188,6 +192,8 @@
   --bg-canvas-grain: radial-gradient(110% 85% at 15% 10%, rgba(255, 255, 255, 0.72), transparent 56%),
     radial-gradient(95% 85% at 88% 90%, rgba(196, 206, 220, 0.34), transparent 62%);
   --bg-dot: rgba(24, 36, 52, 0.13);
+  --bg-grid: rgba(24, 36, 52, 0.075);
+  --bg-cross: rgba(24, 36, 52, 0.18);
   --surface-card: #ffffff;
   --surface-card-hover: #ffffff;
   --surface-chrome: rgba(248, 250, 252, 0.85);
@@ -205,7 +211,7 @@
 
   --ink-1: #121925;
   --ink-2: #485466;
-  --ink-3: #7d899b;
+  --ink-3: #596579;
 
   --accent: #2b59c3;
   --accent-hover: #2349a3;
@@ -298,6 +304,8 @@
   --bg-canvas-grain: radial-gradient(95% 75% at 22% 12%, rgba(199, 154, 91, 0.055), transparent 60%),
     radial-gradient(90% 80% at 84% 88%, rgba(10, 12, 16, 0.55), transparent 65%);
   --bg-dot: rgba(235, 231, 222, 0.095);
+  --bg-grid: rgba(235, 231, 222, 0.06);
+  --bg-cross: rgba(235, 231, 222, 0.15);
   --surface-card: #1f2228;
   --surface-card-hover: #252930;
   --surface-chrome: rgba(27, 30, 36, 0.86);
@@ -315,7 +323,7 @@
 
   --ink-1: #ece9e2;
   --ink-2: #a8abb2;
-  --ink-3: #767b86;
+  --ink-3: #969ba6;
 
   --accent: #c99c5d;
   --accent-hover: #d5ab6f;
