@@ -598,6 +598,8 @@ function collectSnapshot(root) {
       descDecor = collectMarkdownDecor(descEl, rectInCard);
     }
 
+    for (const item of card.querySelectorAll('.card-meta')) descLines.push(...linesInCard(item));
+
     const tags = [];
     for (const tagEl of Array.from(card.querySelectorAll('.node-tag'))) {
       const box = rectInCard(tagEl);
@@ -1032,9 +1034,7 @@ const EXPORT_ICON_SHAPES = {
     <path d="M13 7.4h7"/>
     <path d="M4 14.2h16"/>
     <path d="M4 17.6h10"/>`,
-  idea: () => `
-    <path d="M12 4.2 13.8 9.1 18.8 11 13.8 12.9 12 17.8 10.2 12.9 5.2 11 10.2 9.1Z"/>
-    <path d="M18.4 4v2.4M17.2 5.2h2.4"/>`,
+  decision: () => '<path d="M12 2 22 12 12 22 2 12Z"/>',
   question: (c) => `
     <circle cx="12" cy="12" r="8.2"/>
     <path d="M9.5 9.3a2.55 2.55 0 1 1 3.9 2.2c-.9.6-1.4 1.1-1.4 2.2"/>

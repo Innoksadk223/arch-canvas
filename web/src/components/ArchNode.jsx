@@ -2,7 +2,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { isImeComposing } from '../utils/dom.js';
 import { normalizeDetailText } from '../utils/archDsl.js';
-import { resolveCard } from '../utils/cardTypes.js';
+import { resolveCard, setSolved, subtask, formatSubtask } from '../utils/cardTypes.js';
+import DecisionBranches from './DecisionBranches.jsx';
 import { COLUMN_GAP, detailLayout } from '../utils/detailLayout.js';
 import {
   getSelectionFormatState,
@@ -17,7 +18,7 @@ import {
   BranchDownIcon,
   CloseIcon,
   CompareCardIcon,
-  IdeaCardIcon,
+  DecisionCardIcon,
   ListCardIcon,
   MoreIcon,
   PlusIcon,
@@ -35,10 +36,13 @@ function tagTone(tag) {
   return '';
 }
 
-/** 问题卡条目里出现「答：/已定/结论」等前缀时，视觉上自动微提为松绿答复提示点（不改原文） */
-const ANSWER_PREFIX_RE = /^\s*(?:答(?:复)?\s*[一二三四五六七八九十\d]*\s*[:：]|已定(?:\s*[:：])?|结论\s*[:：]?|定论\s*[:：]?)/u;
-function isAnswerText(text) {
-  return ANSWER_PREFIX_RE.test(String(text ?? ''));
+// 保留旧答复的原始前缀，普通句子如“结论是否可信？”仍是追问。
+function pointParts(form, text) {
+  const task = form === 'task' && subtask(text);
+  if (task) return { kind: 'task', done: task.done, text: task.text, prefix: formatSubtask('', task.done) };
+  const prefix = form === 'question' && text.match(/^\s*(?:答(?:复)?\s*[一二三四五六七八九十\d]*|已定(?:方向)?|结论|定论)\s*[:：]\s*/u)?.[0];
+  if (prefix) return { kind: 'answer', prefix, text: text.slice(prefix.length) };
+  return { kind: 'plain', text, prefix: '' };
 }
 
 /** 标题保持单行：键入/粘贴时把硬换行折成空格 */
@@ -113,7 +117,7 @@ function getTextOffsetFromPoint(el, clientX, clientY) {
  * 画布节点：低饱和实体纸卡，6 种形态各有克制的构图差异（禁止单侧彩条）：
  *   - 通用 general（232px）：只有极淡编号 + 标题 + 简介 + 细节 + 标签，不贴形态徽标
  *   - 任务 task（232px）：顶栏「任务」胶囊 + 标题左侧 15×15 实体勾选框（乐观切换 #状态:完成）
- *   - 想法 idea（232px）：略大圆角与留白、右上「想法」细描边印记、17.5px 放大宣言、不显示简介
+ *   - 判断 decision（232px）：条件出口直接关联下游连线
  *   - 问题 question（232px）：微暖琥珀双层细描边、左侧线条问号印记、Q1/Q2 追问、答复条松绿提示点
  *   - 列表 points（372px）：纵列 01/02/03 发丝线 或 2–3 条横排分栏（超限自动回退纵列）
  *   - 对照 compare（372px）：1px 竖直中缝分隔左右双栏，栏头胶囊 + 逐条原地编辑/续写/删除
@@ -196,7 +200,7 @@ export default function ArchNode({ id, data }) {
     let number = 1;
     let insertedNew = false;
     const pushNew = () => {
-      out.push({ key: '__new__', isNew: true, index: null, insertAt: edit.insertAt, text: '', number: number++ });
+      out.push({ key: '__new__', isNew: true, index: null, insertAt: edit.insertAt, text: '', kind: edit.kind, number: number++ });
       insertedNew = true;
     };
     for (let i = 0; i < base.length; i += 1) {
@@ -204,12 +208,16 @@ export default function ArchNode({ id, data }) {
       const text = String(base[i] ?? '');
       const isEditingThis = edit && !edit.isNew && edit.index === i;
       if (text.trim() || isEditingThis) {
-        out.push({ key: String(i), isNew: false, index: i, insertAt: null, text, number: number++ });
+        out.push({ key: String(i), isNew: false, index: i, insertAt: null, ...pointParts(form, text), number: number++ });
       }
     }
     if (edit && edit.isNew && !insertedNew) pushNew();
+    if (form === 'question') {
+      out.sort((a, b) => Number(a.kind === 'answer') - Number(b.kind === 'answer'));
+      out.forEach((row, i) => { row.number = i + 1; });
+    }
     return out;
-  }, [details, editing, pointEdit]);
+  }, [details, editing, pointEdit, form]);
 
   // 对照卡双栏行：来自 resolveCard().compare，编辑中的新增行作为虚拟行呈现
   const compareRows = useMemo(() => {
@@ -249,15 +257,15 @@ export default function ArchNode({ id, data }) {
   // 以单栏自然高度排版，offsetHeight 不含画布缩放。输入时锁定已有分组，避免移动输入框丢失选区。
   const cardRef = useRef(null);
   const [measured, setMeasured] = useState(null);
-  const columns = info.canSplit && info.columnChoice !== 1 && (editing || measured?.info === info) ? measured : null;
+  const columns = info.canSplit && !pointRows.some(row => row.kind === 'answer') && info.columnChoice !== 1 && (editing || measured?.info === info) ? measured : null;
   const columnCount = columns?.starts.length ?? 1;
   useLayoutEffect(() => {
-    if (editing || !info.canSplit || info.columnChoice === 1 || measured?.info === info) return;
+    if (editing || pointRows.some(row => row.kind === 'answer') || !info.canSplit || info.columnChoice === 1 || measured?.info === info) return;
     const card = cardRef.current;
     const rows = Array.from(card.querySelectorAll('.node-point'), (el, i) => el.offsetHeight + (i ? 0 : 1));
     const plan = detailLayout(rows, card.offsetWidth, card.offsetHeight, info.columnChoice);
     setMeasured({ info, ...plan });
-  }, [info, editing, measured]);
+  }, [info, editing, measured, pointRows]);
 
   // 排版方向 / 形态 / 排列 / 内容行 / 勾选态变化时，通知 React Flow 重新测量连接点与卡片外框
   useEffect(() => {
@@ -513,6 +521,12 @@ export default function ArchNode({ id, data }) {
     e.stopPropagation();
     if (isImeComposing(e) || composingRef.current) return; // 中文输入法选词回车不提交
     const field = editingRef.current?.field;
+    if (field === 'title' && e.key === 'Tab' && !e.shiftKey && !compareCols?.hasExplicitTitles) {
+      e.preventDefault();
+      finishEdit(true);
+      beginEdit('detail');
+      return;
+    }
     if (field !== 'title' && handleFormatShortcut(e, field)) return;
     if (e.key === 'Enter') {
       // Shift+Enter 在简介里插入换行；普通 Enter 提交保存
@@ -592,14 +606,14 @@ export default function ArchNode({ id, data }) {
       event.preventDefault?.();
     }
     if (editingRef.current) return;
-    const sourceText = String(details[index] ?? '');
+    const { text: sourceText, kind, prefix } = pointParts(form, String(details[index] ?? ''));
     const target = event?.currentTarget;
     pendingCaretRef.current = caretFromClick(target, sourceText, event);
     onStartEdit?.();
-    startPointSession({ index, insertAt: null, isNew: false }, sourceText);
+    startPointSession({ index, insertAt: null, isNew: false, kind, prefix }, sourceText);
   }
 
-  function openNewPoint(insertAt, event) {
+  function openNewPoint(insertAt, event, kind = 'plain') {
     if (isPanModeRef.current || isMultiSelectedRef.current) return;
     if (event) {
       event.stopPropagation();
@@ -608,7 +622,7 @@ export default function ArchNode({ id, data }) {
     if (editingRef.current) return;
     pendingCaretRef.current = null;
     onStartEdit?.();
-    startPointSession({ index: null, insertAt, isNew: true }, '');
+    startPointSession({ index: null, insertAt, isNew: true, kind }, '');
   }
 
   function submitPoint(commit, { advance = false } = {}) {
@@ -619,7 +633,10 @@ export default function ArchNode({ id, data }) {
     const ref = editingRef.current;
     if (!ref || ref.field !== 'point') return;
     const base = Array.isArray(details) ? details : [];
-    const next = normalizeDetailText(draft);
+    const text = normalizeDetailText(draft);
+    const prefix = ref.prefix ?? (ref.kind === 'answer' ? '结论: ' : ref.kind === 'task' ? '[ ] ' : '');
+    const next = text ? prefix + text : '';
+    if (ref.kind === 'answer') advance = false;
     const horizontal = form === 'points' && displayLayout === 'horizontal';
     const nonEmptyCount = base.filter((d) => String(d ?? '').trim()).length;
 
@@ -642,7 +659,7 @@ export default function ArchNode({ id, data }) {
       if (commit && advance && (!horizontal || nonEmptyCount < 3)) {
         // 光标留在其后新增的空白要点上继续编辑（提交前是虚拟行，不写入空要点）
         pendingCaretRef.current = null;
-        startPointSession({ index: null, insertAt: idx + 1, isNew: true }, '');
+        startPointSession({ index: null, insertAt: idx + 1, isNew: true, kind: ref.kind }, '');
         return;
       }
       stopPointEdit();
@@ -663,7 +680,7 @@ export default function ArchNode({ id, data }) {
     commitDetails(inserted);
     if (advance && (!horizontal || nonEmptyCount + 1 < 3)) {
       pendingCaretRef.current = null;
-      startPointSession({ index: null, insertAt: at + 1, isNew: true }, '');
+      startPointSession({ index: null, insertAt: at + 1, isNew: true, kind: ref.kind }, '');
       return;
     }
     stopPointEdit();
@@ -921,14 +938,19 @@ export default function ArchNode({ id, data }) {
   }
 
   function renderDesc() {
-    if (form === 'idea') return null;
-    let value = detail;
-    if (form === 'compare') {
-      if (!info.showDetail || !compareCols) return null;
-      value = String(compareCols.intro ?? '');
-      if (!String(value).trim()) return null;
-    } else if (!detailText) {
-      return null;
+    if (compareCols?.hasExplicitTitles) return null;
+    if (!detailText && editing !== 'detail') {
+      if ((!isSelected && editing !== 'title') || isMultiSelected || isPanMode) return null;
+      return (
+        <button type="button" className="card-action add-intro nodrag nopan"
+          onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+          onClick={e => {
+            if (editingRef.current?.field === 'title') finishEdit(true);
+            beginEdit('detail', e);
+          }}>
+          <PlusIcon size={12} />一句话简介
+        </button>
+      );
     }
 
     if (editing === 'detail') {
@@ -962,26 +984,40 @@ export default function ArchNode({ id, data }) {
         />
       );
     }
-    const empty = !String(value ?? '').trim();
     return (
       <div
-        className={`node-desc ${dragClass} ${empty ? 'is-empty' : ''}`.trim()}
+        className={`node-desc ${dragClass}`.trim()}
         onClick={(e) => handleEditableClick(e, 'detail', (ev) => beginEdit('detail', ev))}
         onDoubleClick={(e) => beginEdit('detail', e)}
       >
-        {empty ? <span className="node-desc-placeholder">双击添加一句话简介</span> : <CardRichText text={value} />}
+        <CardRichText text={detail} />
       </div>
     );
   }
 
   function renderPointRow(row) {
     const rowEditing = editing === 'point' && isEditingRow(row);
-    const pointUnit = form === 'points' ? '要点' : form === 'question' ? '追问' : '细节';
-    const isAnswer = form === 'question' && !rowEditing && isAnswerText(row.text);
+    const isAnswer = row.kind === 'answer';
+    const isCheck = row.kind === 'task';
+    const pointUnit = isAnswer ? '结论' : isCheck ? '子任务' : form === 'points' ? '要点' : form === 'question' ? '追问' : '细节';
     const numberText = form === 'question' ? `Q${row.number}` : String(row.number).padStart(2, '0');
+    function changeTask(e, convert) {
+      e.stopPropagation();
+      const value = convert && isCheck ? row.text : formatSubtask(row.text, isCheck && !row.done);
+      commitDetails(details.map((d, i) => i === row.index ? value : d));
+    }
     return (
       <li key={row.key} className={`node-point${isAnswer ? ' is-answer' : ''}`.trim()}>
-        {isAnswer ? (
+        {form === 'task' && !rowEditing ? (
+          <button type="button" className={`node-point-no task-item ${dragClass}`}
+            disabled={isPanMode || isMultiSelected}
+            role={isCheck ? 'checkbox' : undefined} aria-checked={isCheck ? row.done : undefined}
+            aria-label={isCheck ? `子任务 ${row.text}` : `将第 ${row.number} 条转为子任务`}
+            title={isCheck ? '切换子任务完成状态' : '转为子任务'}
+            onClick={e => changeTask(e, false)}>
+            {isCheck ? (row.done ? '☑' : '☐') : numberText}
+          </button>
+        ) : isAnswer ? (
           <span className="node-point-no node-point-no--answer" aria-hidden="true">
             <span className="node-answer-dot" />
           </span>
@@ -998,7 +1034,7 @@ export default function ArchNode({ id, data }) {
             placeholder={
               form === 'points'
                 ? '输入要点，回车继续下一条'
-                : form === 'question'
+                : isAnswer ? '写下结论' : form === 'question'
                   ? '输入追问或线索，回车继续下一条'
                   : `输入${pointUnit}，回车继续下一条`
             }
@@ -1031,6 +1067,12 @@ export default function ArchNode({ id, data }) {
             <CardRichText text={row.text} />
           </div>
         )}
+        {isCheck && !rowEditing && (
+          <button type="button" className={`card-action task-plain ${dragClass}`}
+            disabled={isPanMode || isMultiSelected} title="转为普通说明" aria-label={`将第 ${row.number} 条转为普通说明`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={e => changeTask(e, true)}>≡</button>
+        )}
         {!rowEditing && (
           <button
             type="button"
@@ -1052,11 +1094,20 @@ export default function ArchNode({ id, data }) {
 
   function renderPoints() {
     const hasRows = pointRows.length > 0;
-    if (form !== 'points' && form !== 'question' && !hasRows) return null;
+    const answerAt = pointRows.findIndex(row => row.kind === 'answer');
     const horizontal = form === 'points' && displayLayout === 'horizontal';
+    const canAct = !isPanMode && !isMultiSelected;
+    const showDetailAdd = (form === 'general' || form === 'decision') && canAct && (isSelected || editing === 'title' || editing === 'detail' || editing === 'point');
+    if (!hasRows && !showDetailAdd && !['points', 'question', 'task'].includes(form)) return null;
     return (
       <>
-        {columnCount > 1 ? (
+        {answerAt >= 0 ? (
+          <div className="node-points is-vertical question-sections">
+            {answerAt > 0 && <ol>{pointRows.slice(0, answerAt).map(renderPointRow)}</ol>}
+            <div className="card-meta answer-heading">结论</div>
+            <ol>{pointRows.slice(answerAt).map(renderPointRow)}</ol>
+          </div>
+        ) : columnCount > 1 ? (
           <div className="node-points is-vertical detail-columns" style={{ '--detail-gap': COLUMN_GAP + 'px' }}>
             {columns.starts.map((start, i) => (
               <ol key={i} start={start + 1} className="detail-column">
@@ -1068,6 +1119,41 @@ export default function ArchNode({ id, data }) {
           <ol className={`node-points ${horizontal ? 'is-horizontal' : 'is-vertical'}`}>
             {pointRows.map((row) => renderPointRow(row))}
           </ol>
+        )}
+        {showDetailAdd && (
+          <button type="button" className={`card-action add-detail ${dragClass}`}
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+            onClick={e => {
+              if (editingRef.current?.field === 'title' || editingRef.current?.field === 'detail') finishEdit(true);
+              openNewPoint(details.length, e, 'plain');
+            }}>
+            <PlusIcon size={12} />细节
+          </button>
+        )}
+        {form === 'task' && (
+          <div className="card-actions">
+            <div className="card-action-group">
+              <button type="button" className={`card-action task-add-detail ${dragClass}`} disabled={!canAct}
+                onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+                onClick={e => openNewPoint(details.length, e, 'plain')}><PlusIcon size={12} />细节</button>
+              <button type="button" className={`card-action task-add-sub ${dragClass}`} disabled={!canAct}
+                onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+                onClick={e => openNewPoint(details.length, e, 'task')}><PlusIcon size={12} />子任务</button>
+            </div>
+            {info.progress && <span className="card-meta task-count">{info.progress.done} / {info.progress.total}</span>}
+          </div>
+        )}
+        {form === 'question' && (
+          <div className="card-actions">
+            <button type="button" className={`card-action ${dragClass}`} disabled={!canAct}
+              onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+              onClick={e => openNewPoint(details.length, e, 'answer')}><PlusIcon size={12} />结论</button>
+            <button type="button" className={`card-action card-meta solved-toggle ${dragClass}`}
+              aria-pressed={info.solved} disabled={!canAct} onClick={e => {
+                e.stopPropagation();
+                onCommitField(id, 'tags', setSolved(tags, !info.solved), { coalesce: false });
+              }}>{info.solved ? '✓ 已解' : '待解'}</button>
+          </div>
         )}
         {form === 'points' && (
           <button
@@ -1198,11 +1284,11 @@ export default function ArchNode({ id, data }) {
         </span>
       );
     }
-    if (form === 'idea') {
+    if (form === 'decision') {
       return (
-        <span className="node-type-badge node-type-badge--idea">
-          <IdeaCardIcon size={11} />
-          <span>想法</span>
+        <span className="node-type-badge node-type-badge--decision">
+          <DecisionCardIcon size={11} />
+          <span>判断</span>
         </span>
       );
     }
@@ -1240,7 +1326,7 @@ export default function ArchNode({ id, data }) {
       data-columns={columnCount}
       className={[
         'node-card',
-        `node-card--${form}`,
+        info.compact ? 'node-card--idea' : `node-card--${form}`,
         form === 'points' ? `node-card--points-${displayLayout}` : '',
         isSelected ? 'selected' : '',
         isMultiSelected ? 'multi-selected is-multi-selected' : '',
@@ -1353,6 +1439,7 @@ export default function ArchNode({ id, data }) {
         {renderDesc()}
 
         {form === 'compare' ? renderCompare() : renderPoints()}
+        {form === 'decision' && <DecisionBranches id={id} data={data} />}
 
         {(shownTags.length > 0 || extraTags > 0) && (
           <div className="node-tags">

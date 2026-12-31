@@ -7,7 +7,7 @@ import {
   CompareCardIcon,
   DistributeIcon,
   GeneralCardIcon,
-  IdeaCardIcon,
+  DecisionCardIcon,
   ListCardIcon,
   QuestionCardIcon,
   TaskCardIcon,
@@ -17,8 +17,8 @@ import {
 const FORM_OPTIONS = [
   { value: 'general', label: '通用', Icon: GeneralCardIcon },
   { value: 'task', label: '任务', Icon: TaskCardIcon },
-  { value: 'idea', label: '想法', Icon: IdeaCardIcon },
   { value: 'question', label: '问题', Icon: QuestionCardIcon },
+  { value: 'decision', label: '判断', Icon: DecisionCardIcon },
   { value: 'points', label: '列表', Icon: ListCardIcon },
   { value: 'compare', label: '对照', Icon: CompareCardIcon },
 ];

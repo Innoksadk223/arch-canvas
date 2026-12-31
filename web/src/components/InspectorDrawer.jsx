@@ -5,7 +5,7 @@ import {
   CopyIcon,
   FocusIcon,
   GeneralCardIcon,
-  IdeaCardIcon,
+  DecisionCardIcon,
   ListCardIcon,
   PlusIcon,
   QuestionCardIcon,
@@ -58,17 +58,17 @@ const FORM_SEGMENTS = [
   { value: 'auto', label: '自动', icon: AutoFormIcon, title: '按内容自动判定形态（不写形态标记）' },
   { value: 'general', label: '通用', icon: GeneralCardIcon, title: '固定为通用卡：最安静的实体纸卡' },
   { value: 'task', label: '任务', icon: TaskCardIcon, title: '固定为任务卡：带可点击勾选框' },
-  { value: 'idea', label: '想法', icon: IdeaCardIcon, title: '固定为想法卡：放大的一句宣言，不显示简介' },
   { value: 'question', label: '问题', icon: QuestionCardIcon, title: '固定为问题卡：聚焦待解疑问与追问' },
+  { value: 'decision', label: '判断', icon: DecisionCardIcon, title: '按条件连接不同下游' },
   { value: 'points', label: '列表', icon: ListCardIcon, title: '固定为列表卡：纵列或横排清单' },
   { value: 'compare', label: '对照', icon: CompareCardIcon, title: '固定为对照卡：左右双栏对比' },
 ];
 
 const FORM_HINTS = {
   general: '最安静的实体纸卡：只有编号、标题、简介与细节，不贴形态徽标。',
-  task: '任务卡：标题左侧带勾选框，完成态用隐藏标记 #状态:完成 存回，不污染普通标签。',
-  idea: '想法卡：标题放大为一句宣言，不显示简介；简介内容仍会保留在源码里。',
-  question: '问题卡：聚焦一个待解疑问，下方承接追问 / 线索 / 已定方向。',
+  task: '点击细节编号切换为子任务，勾选后自动统计进度。',
+  decision: '点击出口选择下游，条件名称与连线标签同步。',
+  question: '分别记录追问和结论，点击卡面上的待解或已解切换状态。',
   points: '列表卡：纵列用 01/02/03 发丝线分隔；2–3 条短要点可横排分栏，超限自动回退纵列。',
   compare: '对照卡：左右双栏 1px 中缝，栏头与条目都可编辑；无前缀条目按前半 / 后半自动分栏。',
 };
@@ -390,7 +390,6 @@ export default function InspectorDrawer({ store }) {
 
   const isPoints = resolved?.form === 'points';
   const isTask = resolved?.form === 'task';
-  const isIdea = resolved?.form === 'idea';
   const isQuestion = resolved?.form === 'question';
   const isCompare = resolved?.form === 'compare';
   const compare = isCompare ? resolved?.compare : null;
@@ -640,7 +639,7 @@ export default function InspectorDrawer({ store }) {
                         <span className="insp-switch-knob" aria-hidden="true" />
                       </button>
                     </div>
-                    <span className="insp-hint">与卡面勾选框同步；只在源码里多一条 #状态:完成，随时可撤销。</span>
+                    <span className="insp-hint">整卡勾选会同步全部子任务，普通细节保持不变。</span>
                   </div>
                 )}
 
@@ -820,18 +819,10 @@ export default function InspectorDrawer({ store }) {
                     rows={2}
                     aria-label={isCompare ? '对照卡简介（可选）' : '一句话简介'}
                     value={selectedNode.detail}
-                    placeholder={
-                      isIdea
-                        ? '想法卡不显示简介（会保留在源码中）'
-                        : isCompare
-                          ? '未设置自定义栏头时显示在标题下方'
-                          : '这张卡片要做什么？'
-                    }
+                    placeholder={isCompare ? '未设置自定义栏头时显示在标题下方' : '这张卡片要做什么？'}
                     onCommit={(v) => updateNodeField(selectedNode.id, 'detail', v, { coalesce: false })}
                   />
-                  {isIdea && (
-                    <span className="insp-hint">想法卡只展示放大标题；简介会保留在源码中，切回其他形态可继续显示。</span>
-                  )}
+
                   {isCompare && (
                     <span className="insp-hint">这里编辑的是简介；若写入「A vs B」样式会自动识别为栏头。</span>
                   )}

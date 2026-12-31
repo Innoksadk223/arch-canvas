@@ -543,7 +543,9 @@ export default function Canvas({ store }) {
         setOpenMenuNodeId(null);
         storeRef.current.openDeleteNodeDialog(nodeId);
       },
-      onQuickSerial: (id) => storeRef.current.addSerialChild(id),
+      onQuickSerial: (id, label) => storeRef.current.addSerialChild(id, label),
+      onConnectBranch: (source, target, label) => storeRef.current.connectNodes({ source, target }, label),
+      onRenameBranch: (id, label) => storeRef.current.updateEdgeLabel(id, label),
       onQuickSibling: (id) => storeRef.current.addSibling(id),
       onStartEditEdge: (id) => storeRef.current.startEdgeEdit(id),
       onCommitLabel: (id, label) => storeRef.current.commitEdgeLabel(id, label),
@@ -686,6 +688,8 @@ export default function Canvas({ store }) {
           onEditCompareHeaders: handlers.onEditCompareHeaders,
           onRequestDeleteNode: handlers.onRequestDeleteNode,
           onQuickSerial: handlers.onQuickSerial,
+          onConnectBranch: handlers.onConnectBranch,
+          onRenameBranch: handlers.onRenameBranch,
           onQuickSibling: handlers.onQuickSibling,
           onOpenInspector: handlers.onOpenInspector,
           onToggleTaskDone: handlers.onToggleTaskDone,

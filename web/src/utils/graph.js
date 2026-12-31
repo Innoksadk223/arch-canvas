@@ -130,7 +130,7 @@ export function findNextNodeId(nodes) {
   return `n${i}`;
 }
 
-/** 创建一张空白节点（域模型，不含坐标；无简介无细节，自动判定为想法卡 232px） */
+/** 创建一张空白节点（域模型，不含坐标；无简介无细节，自动判定为紧凑通用卡 232px） */
 export function createNode(id, overrides = {}) {
   return {
     id,

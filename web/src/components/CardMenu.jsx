@@ -16,7 +16,7 @@ import {
   CompareCardIcon,
   EditIcon,
   GeneralCardIcon,
-  IdeaCardIcon,
+  DecisionCardIcon,
   InspectorIcon,
   ListCardIcon,
   QuestionCardIcon,
@@ -29,8 +29,8 @@ const FORM_OPTIONS = [
   { value: 'auto', label: '自动', icon: AutoFormIcon, title: '按内容自动判定形态（不写形态标记）' },
   { value: 'general', label: '通用', icon: GeneralCardIcon, title: '固定为通用卡' },
   { value: 'task', label: '任务', icon: TaskCardIcon, title: '固定为任务卡：带可点击勾选框' },
-  { value: 'idea', label: '想法', icon: IdeaCardIcon, title: '固定为想法卡：放大的一句宣言' },
   { value: 'question', label: '问题', icon: QuestionCardIcon, title: '固定为问题卡：聚焦待解疑问' },
+  { value: 'decision', label: '判断', icon: DecisionCardIcon, title: '按条件连接不同下游' },
   { value: 'points', label: '列表', icon: ListCardIcon, title: '固定为列表卡：纵列或横排清单' },
   { value: 'compare', label: '对照', icon: CompareCardIcon, title: '固定为对照卡：左右双栏对比' },
 ];

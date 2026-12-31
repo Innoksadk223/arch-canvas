@@ -3,7 +3,7 @@
  * 卡片形态纯函数自测
  * 运行：node web/test-cardTypes.mjs
  *
- * 覆盖：6 种形态（general/task/idea/question/points/compare）、自动判定优先级与用户现有画板典型节点、
+ * 覆盖：6 种形态（general/task/question/decision/points/compare）、自动判定优先级与用户现有画板典型节点、
  *      显式形态标记（含全角冒号、永久兼容 #形态:要点 / #形态:横排）覆盖与写回、隐藏标记去重、
  *      普通标签顺序保留、任务完成态 #状态:完成 往返、对照卡双栏解析/写回/互换/增删改与栏头识别、
  *      列表横排适用条件与回退、6 种形态尺寸估算、.arch.md 往返无损。
@@ -33,6 +33,10 @@ import {
   readStatusMarker,
   readTaskDone,
   setTaskDone,
+  checkTask,
+  withTaskDetails,
+  subtask,
+  setSolved,
   validateTagInput,
   nonEmptyDetails,
   computeAutoForm,
@@ -90,11 +94,11 @@ function node(overrides = {}) {
 // ---------------------------------------------------------------------------
 section('形态枚举与常量');
 test('6 种形态 key 与中文名齐全且唯一', () => {
-  assert.deepEqual(CARD_FORMS, ['general', 'task', 'idea', 'question', 'points', 'compare']);
+  assert.deepEqual(CARD_FORMS, ['general', 'task', 'question', 'decision', 'points', 'compare']);
   assert.deepEqual(Object.keys(FORM_LABELS), CARD_FORMS);
   assert.deepEqual(
     CARD_FORMS.map((k) => FORM_LABELS[k]),
-    ['通用', '任务', '想法', '问题', '列表', '对照'],
+    ['通用', '任务', '问题', '判断', '列表', '对照'],
   );
   assert.equal(NODE_WIDTH_STD, 232);
   assert.equal(NODE_WIDTH_WIDE, 372);
@@ -103,11 +107,12 @@ test('6 种形态 key 与中文名齐全且唯一', () => {
   assert.equal(COMPARE_MAX_TITLE_CHARS, 12);
 });
 
-test('FORM_MARKER_TAGS 写回 7 个标记，旧 #形态:要点 仅保留读兼容', () => {
+test('FORM_MARKER_TAGS 写回 7 个标记并兼容旧想法，旧 #形态:要点 仅保留读兼容', () => {
   assert.deepEqual(FORM_MARKER_TAGS, {
     general: '形态:通用',
     task: '形态:任务',
     idea: '形态:想法',
+    decision: '形态:判断',
     question: '形态:问题',
     points: '形态:列表',
     horizontal: '形态:横排',
@@ -160,13 +165,14 @@ test('无简介、非空要点 ≥ 2 → 列表卡·纵列（372px）', () => {
   assert.deepEqual(info.points, ['要点一', '要点二', '要点三']);
 });
 
-test('无简介、无要点 → 想法卡（232px）', () => {
+test('无简介、无要点 → 紧凑通用卡（232px）', () => {
   const info = resolveCard(node({ title: '一句能独立成立的话', detail: '', details: [] }));
-  assert.equal(info.autoForm, 'idea');
-  assert.equal(info.form, 'idea');
+  assert.equal(info.autoForm, 'general');
+  assert.equal(info.form, 'general');
   assert.equal(info.width, NODE_WIDTH_STD);
   assert.equal(info.showDetail, false);
-  assert.equal(info.hideDetail, true);
+  assert.equal(info.hideDetail, false);
+  assert.equal(info.compact, true);
 });
 
 test('无简介仅 1 条要点 → 通用卡（其余 general）', () => {
@@ -177,7 +183,7 @@ test('无简介仅 1 条要点 → 通用卡（其余 general）', () => {
 });
 
 test('空白简介与空白要点不参与判定；非空要点按 2 条计', () => {
-  assert.equal(computeAutoForm(node({ detail: '   ', details: ['', '  '] })), 'idea');
+  assert.equal(computeAutoForm(node({ detail: '   ', details: ['', '  '] })), 'general');
   assert.equal(computeAutoForm(node({ detail: '  ', details: ['a', '  ', 'b'] })), 'points');
   assert.deepEqual(nonEmptyDetails(['', ' a ', '  ', 'b']), ['a', 'b']);
 });
@@ -193,9 +199,9 @@ test('用户现有 prompt-translator 典型节点：保持形态且不误判', (
   // n2：有简介未标形态 → 通用
   const n2 = resolveCard(node({ title: 'AI行为', detail: '使用prompt-translator从wiki库中找出符合要求的专有名词', tags: ['主流程'] }));
   assert.equal(n2.form, 'general');
-  // n3：无简介无细节 → 想法
+  // n3：无简介无细节 → 紧凑通用
   const n3 = resolveCard(node({ title: '然后开始执行任务', tags: ['终点', '颜色:藕紫'] }));
-  assert.equal(n3.form, 'idea');
+  assert.equal(n3.form, 'general');
   // n8：标题「问题」但显式标了 #形态:想法 → 尊重显式标记
   const n8 = resolveCard(
     node({
@@ -204,7 +210,7 @@ test('用户现有 prompt-translator 典型节点：保持形态且不误判', (
       tags: ['形态:想法'],
     }),
   );
-  assert.equal(n8.form, 'idea');
+  assert.equal(n8.form, 'general');
   assert.equal(n8.autoForm, 'question');
   // n9：有简介未标形态 → 通用
   const n9 = resolveCard(
@@ -268,11 +274,13 @@ test('显式标记优先级最高：6 种形态均可显式指定', () => {
   assert.equal(task.formChoice, 'task');
 
   const idea = resolveCard(node({ detail: '隐藏的简介', details: ['a', 'b'], tags: ['形态:想法'] }));
-  assert.equal(idea.form, 'idea');
-  assert.equal(idea.hideDetail, true);
+  assert.equal(idea.form, 'general');
+  assert.equal(idea.hideDetail, false);
   assert.equal(idea.detail, '隐藏的简介');
   assert.equal(idea.points.length, 2);
-  assert.equal(idea.formChoice, 'idea');
+  assert.equal(idea.formChoice, 'general');
+  assert.equal(idea.showDetail, true);
+  assert.equal(idea.compact, false);
 
   const question = resolveCard(node({ title: '不是问句', detail: '', details: ['追问一'], tags: ['形态：问题'] }));
   assert.equal(question.form, 'question');
@@ -695,11 +703,12 @@ test('resolveCard 对照卡：372px、compare 字段、隐藏标记、简介/栏
 
 // ---------------------------------------------------------------------------
 section('6 种形态尺寸估算');
-test('宽度：标准 232（通用/任务/想法/问题），加宽 372（列表/对照）', () => {
+test('宽度：标准 232（通用/任务/判断/问题），加宽 372（列表/对照）', () => {
   const cases = [
     [node({ detail: '简介' }), 'general', 232],
     [node({ detail: '简介', tags: ['形态:任务'] }), 'task', 232],
-    [node({ title: '一句想法' }), 'idea', 232],
+    [node({ title: '一句想法' }), 'general', 232],
+    [node({ tags: ['形态:判断'] }), 'decision', 232],
     [node({ title: '这是问题吗？' }), 'question', 232],
     [node({ details: ['一', '二'] }), 'points', 372],
     [node({ details: ['左: a', '右: b'], tags: ['形态:对照'] }), 'compare', 372],
@@ -939,7 +948,7 @@ test('颜色标记从普通标签隐藏，且与形态/状态标记互不算普�
   assert.equal(info.color, 'pine');
   assert.equal(info.colorLabel, '松绿');
   assert.equal(info.hasColorMarker, true);
-  assert.equal(info.form, 'idea');
+  assert.equal(info.form, 'general');
   assert.equal(info.taskDone, true);
 });
 
@@ -977,7 +986,7 @@ test('颜色写入不改变形态、标签与尺寸估算，六种形态都带�
   assert.equal(estimateNodeSize(task).height, estimateNodeSize(taskColored).height);
 
   const idea = resolveCard(node({ title: '一句想法', tags: ['形态:想法', '颜色：藕紫'] }));
-  assert.equal(idea.form, 'idea');
+  assert.equal(idea.form, 'general');
   assert.equal(idea.color, 'plum');
   assert.equal(idea.colorLabel, '藕紫');
 
@@ -989,6 +998,50 @@ test('颜色写入不改变形态、标签与尺寸估算，六种形态都带�
 });
 
 // ---------------------------------------------------------------------------
+section('卡面编辑与状态往返');
+test('旧想法卡录入简介后保留标记与内容，清空后恢复紧凑排版', () => {
+  const old = parseArchMd('# 示例\n## 节点\n- [x] 示例 #形态:想法 #颜色:松绿');
+  old.nodes[0].detail = '第一行\n第二行';
+  const saved = parseArchMd(serializeArchMd(old)).nodes[0];
+  assert.deepEqual(saved.tags, ['形态:想法', '颜色:松绿']);
+  assert.equal(resolveCard(saved).detail, '第一行\n第二行');
+  assert.equal(resolveCard(saved).showDetail, true);
+  assert.equal(resolveCard({ ...saved, detail: '' }).compact, true);
+});
+test('任务进度只统计勾选项，整卡与逐条切换不改说明', () => {
+  const start = node({ tags: ['形态:任务', '说明'] });
+  const mixed = withTaskDetails(start, ['[x] 一', '补充说明', '[ ] 二']);
+  assert.deepEqual(resolveCard(mixed).progress, { done: 1, total: 2 });
+  assert.equal(resolveCard(mixed).taskDone, false);
+  const all = checkTask(mixed, true);
+  assert.deepEqual(all.details, ['[x] 一', '补充说明', '[x] 二']);
+  assert.deepEqual(all.tags, ['形态:任务', '说明', '状态:完成']);
+  assert.deepEqual(checkTask(all, false).details, ['[ ] 一', '补充说明', '[ ] 二']);
+  assert.deepEqual(withTaskDetails(all, mixed.details), mixed);
+  assert.deepEqual(withTaskDetails(mixed, all.details), all);
+  assert.equal(subtask('[参考] 说明'), null);
+  assert.equal(subtask('说明 [x] 二'), null);
+  assert.deepEqual(subtask('[X] 一\n二'), { text: '一\n二', done: true });
+});
+test('问题状态独立，切换、清除不丢失任务状态或标签', () => {
+  const base = ['形态:问题', '状态:完成', '复核'];
+  const solved = setSolved(base, true);
+  assert.equal(resolveCard(node({ tags: solved })).solved, true);
+  assert.deepEqual(visibleTags(solved), ['复核']);
+  assert.deepEqual(setSolved(solved, false), base);
+  assert.deepEqual(setTaskDone(solved, false), ['形态:问题', '复核', '状态:已解']);
+});
+test('判断卡三出口与任务、问题条目序列化回读', () => {
+  const doc = parseArchMd('# 试验\n## 节点\n- [d] 分流 #形态：判断\n- [t] 执行 #形态:任务\n  - [ ] 待核\n  - [x] 已核\n- [q] 复核 #形态:问题 #状态:已解\n  - 结论: 通过\n- [z] 结束\n## 连线\nd -> t : 是\nd -> q : 存疑\nd -> z : 否');
+  const saved = parseArchMd(serializeArchMd(doc));
+  assert.equal(resolveCard(saved.nodes[0]).form, 'decision');
+  assert.deepEqual(setFormMarker(['复核'], 'decision'), ['复核', '形态:判断']);
+  assert.deepEqual(saved.edges.map(e => [e.target, e.label]), [['t', '是'], ['q', '存疑'], ['z', '否']]);
+  assert.deepEqual(saved.nodes[1].details, ['[ ] 待核', '[x] 已核']);
+  assert.deepEqual(saved.nodes[2].details, ['结论: 通过']);
+  assert.equal(resolveCard(saved.nodes[2]).solved, true);
+});
+
 section('列表卡横排条件与回退');
 test('2–3 条短要点可横排；4 条回退纵列', () => {
   assert.equal(canUseHorizontal(['短一', '短二']), true);
@@ -1071,9 +1124,9 @@ n1 -> n2
   assert.deepEqual(reparsed, parsed);
   assert.equal(serializeArchMd(reparsed), serialized);
 
-  // 前端解析：8 张卡分别识别为 6 种形态
+  // 前端解析：旧标记与新显示类型分别验证
   const resolved = reparsed.nodes.map((n) => resolveCard(n));
-  assert.equal(resolved[0].form, 'idea');
+  assert.equal(resolved[0].form, 'general');
   assert.equal(resolved[1].form, 'points');
   assert.equal(resolved[1].layout, 'vertical');
   assert.equal(resolved[2].form, 'points');
@@ -1167,7 +1220,7 @@ test('手动改形态保留简介 / 要点 / 普通标签数据（切形态不�
   });
   const asIdea = { ...original, tags: setFormMarker(original.tags, 'idea') };
   const idea = resolveCard(asIdea);
-  assert.equal(idea.form, 'idea');
+  assert.equal(idea.form, 'general');
   assert.equal(idea.detail, '原始简介');
   assert.deepEqual(idea.points, ['要点一', '要点二']);
   assert.deepEqual(idea.visibleTags, ['起点', '待确认']);

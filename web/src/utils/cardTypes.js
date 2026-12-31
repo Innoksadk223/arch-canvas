@@ -4,13 +4,13 @@
  * 六种卡片形态：
  *   - 通用卡 general：有简介，或只有 1 条细节（安静纸卡，232px）
  *   - 任务卡 task：带勾选框的任务，完成态用隐藏标记 #状态:完成 存回（232px）
- *   - 想法卡 idea：无简介、无细节的一句宣言（232px）
+ *   - 判断卡 decision：出口复用下游连线及其标签（232px）
  *   - 问题卡 question：无简介，标题是问句或「问题」/「待解问题」（232px）
  *   - 列表卡 points：无简介且非空细节 ≥ 2，可纵列 / 横排（372px）
  *   - 对照卡 compare：左右双栏对比（372px）
  *
  * 形态标记写在 tags 里，只允许一个（写回统一半角冒号，读取兼容全角）：
- *   #形态:通用 / #形态:任务 / #形态:想法 / #形态:问题 / #形态:列表 / #形态:横排 / #形态:对照
+ *   #形态:通用 / #形态:任务 / #形态:判断 / #形态:问题 / #形态:列表 / #形态:横排 / #形态:对照
  *   永久兼容旧标记：#形态:要点 读取为列表卡（纵列）；#形态:横排 读取为列表卡（横排请求）。
  * 任务完成态隐藏标记：#状态:完成（存在即完成，移除即未完成，与形态/颜色标记互不干扰）。
  * 卡片颜色隐藏标记：#颜色:松绿 / 雾蓝 / 杏黄 / 藕紫 / 陶红 / 青灰。
@@ -37,14 +37,14 @@ export const HORIZONTAL_MAX_POINTS = 3;
 export const HORIZONTAL_MAX_CHARS = 14;
 
 /** 6 种形态枚举（Inspector 选择器与渲染均使用这套 key） */
-export const CARD_FORMS = Object.freeze(['general', 'task', 'idea', 'question', 'points', 'compare']);
+export const CARD_FORMS = Object.freeze(['general', 'task', 'question', 'decision', 'points', 'compare']);
 
 /** 6 种形态的中文短名 */
 export const FORM_LABELS = Object.freeze({
   general: '通用',
   task: '任务',
-  idea: '想法',
   question: '问题',
+  decision: '判断',
   points: '列表',
   compare: '对照',
 });
@@ -57,6 +57,7 @@ export const FORM_MARKER_TAGS = Object.freeze({
   general: '形态:通用',
   task: '形态:任务',
   idea: '形态:想法',
+  decision: '形态:判断',
   question: '形态:问题',
   points: '形态:列表',
   horizontal: '形态:横排',
@@ -77,6 +78,7 @@ const FORM_VALUE_TO_MARKER = new Map([
   ['通用', 'general'],
   ['任务', 'task'],
   ['想法', 'idea'],
+  ['判断', 'decision'],
   ['问题', 'question'],
   ['列表', 'points'],
   ['要点', 'points'],
@@ -140,6 +142,7 @@ export function parseFormTag(tag) {
 
 /** 形态标记 token → 最终形态 key（horizontal 归入 points；未知/空返回 null） */
 export function markerToForm(marker) {
+  if (marker === 'idea') return 'general';
   if (marker === 'horizontal') return 'points';
   if (marker && CARD_FORMS.includes(marker)) return marker;
   return null;
@@ -230,7 +233,7 @@ export function parseStatusTag(tag) {
 
 /** 读取状态标记：{ present, value, done, index }；值取第一个可识别的非空值 */
 export function readStatusMarker(tags) {
-  const info = readMarker(tags, isStatusTag, parseStatusTag);
+  const info = readMarker(tags, t => isStatusTag(t) && !isSolvedTag(t), parseStatusTag);
   return { present: info.present, value: info.value, done: info.value === '完成', index: info.index };
 }
 
@@ -244,10 +247,44 @@ export function readTaskDone(tags) {
  * 普通标签、形态标记与颜色标记顺序不变；原状态标记位置被替换，没有时追加末尾。
  */
 export function setTaskDone(tags, done) {
-  return replaceSingleMarker(tags, isStatusTag, done ? '状态:完成' : null);
+  return replaceSingleMarker(tags, t => isStatusTag(t) && !isSolvedTag(t), done ? '状态:完成' : null);
 }
 
 // ---------------------------------------------------------------------------
+// 问题与任务的状态独立，切换形态时保留。
+const isSolvedTag = tag => parseStatusTag(tag) === '已解';
+export function setSolved(tags, solved) {
+  return replaceSingleMarker(tags, isSolvedTag, solved ? '状态:已解' : null);
+}
+
+export function subtask(text) {
+  const match = /^\[([ xX])\][ \t]+([\s\S]+)$/.exec(text);
+  return match ? { done: match[1] !== ' ', text: match[2] } : null;
+}
+
+export function formatSubtask(text, done) {
+  return (done ? '[x] ' : '[ ] ') + text;
+}
+
+export function taskProgress(details) {
+  const items = details.map(subtask).filter(Boolean);
+  return items.length ? { done: items.filter(item => item.done).length, total: items.length } : null;
+}
+
+export function withTaskDetails(node, details) {
+  const progress = taskProgress(details);
+  const tags = progress ? setTaskDone(node.tags, progress.done === progress.total) : node.tags;
+  return { ...node, details, tags };
+}
+
+export function checkTask(node, done) {
+  const details = node.details.map(line => {
+    const item = subtask(line);
+    return item ? formatSubtask(item.text, done) : line;
+  });
+  return { ...node, details, tags: setTaskDone(node.tags, done) };
+}
+
 // 颜色标记
 
 /** 是否是颜色标记（含全角冒号、未知色名）；这类标签永远从可见标签里隐藏 */
@@ -592,7 +629,6 @@ export function computeAutoForm(node) {
   if (/[?？]$/.test(title) || title === '问题' || title === '待解问题') return 'question';
   const points = nonEmptyDetails(node);
   if (points.length >= 2) return 'points';
-  if (points.length === 0) return 'idea';
   return 'general';
 }
 
@@ -611,13 +647,13 @@ export function canUseHorizontal(points) {
 /**
  * 解析一张卡片的最终形态。
  * 返回：
- *   form            'general' | 'task' | 'idea' | 'question' | 'points' | 'compare'
+ *   form            'general' | 'task' | 'decision' | 'question' | 'points' | 'compare'
  *   layout          'vertical' | 'horizontal' | null（实际渲染排列；列表卡才非空）
  *   requestedLayout 形态标记请求的排列（仅列表卡）
  *   autoForm        忽略标记时按内容应得的形态
- *   marker          可识别形态标记 token（'general' | 'task' | 'idea' | 'question' | 'points' | 'horizontal' | 'compare' | null）
+ *   marker          可识别形态标记 token（'general' | 'task' | 'decision' | 'question' | 'points' | 'horizontal' | 'compare' | null）
  *   hasMarker       是否存在任意形态标记（含未知/重复）
- *   formChoice      Inspector 形态选择应高亮的值：'auto' | 'general' | 'task' | 'idea' | 'question' | 'points' | 'compare'
+ *   formChoice      Inspector 形态选择应高亮的值：'auto' | 'general' | 'task' | 'decision' | 'question' | 'points' | 'compare'
  *   width           232 | 372（列表卡与对照卡 372）
  *   points          非空 details 原文数组（对照卡含左右前缀）
  *   detail          原始简介
@@ -630,8 +666,8 @@ export function canUseHorizontal(points) {
  *   compare         对照卡双栏解析结果（仅 form === 'compare' 时非空，其余为 null）
  *   horizontalFallback 标记了横排但实际回退纵列
  *   hiddenPointCount 兼容旧字段：非空要点数（所有形态都会在卡面直接显示要点/细节）
- *   showDetail      是否显示简介（想法卡恒 false；对照卡仅在 detail 是简介而非栏头时 true）
- *   hideDetail      兼容旧字段：想法卡为 true
+ *   showDetail      是否有可展示的简介（对照卡排除栏头）
+ *   compact         仅标题通用卡沿用原想法卡的排版
  */
 export function resolveCard(node) {
   const safe = node && typeof node === 'object' ? node : {};
@@ -666,12 +702,8 @@ export function resolveCard(node) {
 
   const formChoice = markerForm || 'auto';
   const compare = form === 'compare' ? parseCompareColumns(safe) : null;
-  const showDetail =
-    form === 'idea'
-      ? false
-      : form === 'compare'
-        ? Boolean(compare && String(compare.intro ?? '').trim())
-        : detail.length > 0;
+  const showDetail = compare ? Boolean(compare.intro.trim()) : detail.length > 0;
+  const progress = form === 'task' ? taskProgress(points) : null;
 
   return {
     form,
@@ -690,13 +722,16 @@ export function resolveCard(node) {
     color: colorInfo.key,
     colorLabel: colorInfo.label,
     hasColorMarker: colorInfo.present,
-    taskDone: statusInfo.done,
+    progress,
+    taskDone: progress ? progress.done === progress.total : statusInfo.done,
+    solved: tags.some(isSolvedTag),
     hasStatusMarker: statusInfo.present,
     compare,
     horizontalFallback,
     hiddenPointCount: points.length,
     showDetail,
-    hideDetail: form === 'idea',
+    compact: form === 'general' && !showDetail && points.length === 0,
+    hideDetail: false,
   };
 }
 
@@ -861,7 +896,7 @@ const SIZE_SAFETY = 9;
 
 /**
  * 估算卡片实际尺寸（用于 dagre 自动排版、新节点落位避让与旧板兼容兜底）。
- * 覆盖 6 种形态：标准宽 232px（通用/任务/想法/问题），加宽 372px（列表/对照）。
+ * 覆盖 6 种形态：标准宽 232px（通用/任务/判断/问题），加宽 372px（列表/对照）。
  * 字号/行高/内边距对齐当前 CSS：标题 16px/1.3（想法 18px/1.42、问题 17px/1.42），
  * 正文 14px/1.55，Markdown 标题/列表/引用/分割线额外高度计入。
  */
@@ -890,13 +925,13 @@ function estimateSingleCard(safe, info, innerW, rows) {
         : rows.reduce((a, b) => a + b, 4);
   }
 
-  if (form === 'general') {
+  if ((form === 'general' && !info.compact) || form === 'decision') {
     // .node-card padding 8px 16px；.node-head margin-bottom 6；标题 16px/1.3 + 下距 4；正文 14px/1.55
     const titleH = lineH(wrapLineCount(title, innerW, 16, 1.3), 16, 1.3) + 4;
     const descText = String(safe.detail ?? '').trim();
     const descH = descText ? estimateRichTextHeight(descText, innerW, 14, 1.55) + 4 : 0;
     const height = Math.ceil(8 + 8 + CARD_BORDER + 18 + 6 + titleH + descH + pointsH + tagsH + 4 + SIZE_SAFETY);
-    return { width, height: Math.max(NODE_HEIGHT_EST, height), form, layout: null };
+    return { width, height: Math.max(NODE_HEIGHT_EST, height + (form === 'decision' ? 76 : 0)), form, layout: null };
   }
 
   if (form === 'task') {
@@ -909,7 +944,7 @@ function estimateSingleCard(safe, info, innerW, rows) {
     return { width, height: Math.max(NODE_HEIGHT_EST, height), form, layout: null };
   }
 
-  if (form === 'idea') {
+  if (info.compact) {
     // .node-card--idea padding 16px；.node-head margin-bottom 8；标题 18px/1.42 + 下距 4
     // 保留保守常量余量，避免旧画板想法卡压住下方卡片
     const titleW = Math.max(60, innerW - 6);

@@ -115,7 +115,7 @@
 .node-inline-input,
 .node-point-input,
 .card-md-check,
-.node-type-badge--idea,
+.node-type-badge--decision,
 .insp-direction-seg .seg-btn,
 .insp-direction-seg .seg-btn.is-active,
 .color-chip[data-color="default"] .color-swatch,
@@ -4191,7 +4191,7 @@
 }
 
 .node-quick {
-  bottom: -16px;
+  bottom: -28px;
   right: 8px;
   width: max-content;
   transform: translateY(6px) scale(0.95);
@@ -4236,6 +4236,81 @@
 .node-card--general .node-head {
   margin-bottom: 6px;
 }
+
+/* 卡面附加操作 */
+.card-actions, .card-action-group, .card-action, .branches, .branch-editor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.card-actions, .branches, .answer-heading {
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-mid);
+  justify-content: space-between;
+}
+
+.card-action, .card-meta, .branch-editor input, .branch-editor select {
+  font: 500 12px/1.5 var(--font-sans);
+  color: var(--ink-2);
+}
+
+.card-action, .task-item {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  min-height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.card-action:hover, .task-item:hover, .solved-toggle[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--ink-1);
+}
+
+.node-card :is(.card-action, .task-item, .branch-editor input, .branch-editor select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.add-intro { margin-left: -4px; font-size: 13px; }
+.add-detail { margin: 2px 0 0 -4px; font-size: 12.5px; }
+.task-item { padding: 0; color: var(--ink-2); }
+.task-item[role=checkbox] { font: 17px/1 var(--font-sans); }
+.task-count { font-variant-numeric: tabular-nums; }
+.task-plain {
+  font-size: 15px;
+  flex: 0 0 auto;
+  min-width: 22px;
+  min-height: 22px;
+  margin-right: 18px;
+  justify-content: center;
+  align-self: flex-start;
+  padding: 0 4px;
+  line-height: 1;
+}
+.question-sections ol { list-style: none; margin: 0; padding: 0; }
+.answer-heading { font-weight: 600; }
+
+.branches { flex-wrap: wrap; align-items: stretch; }
+.branch {
+  flex: 1 1 45%;
+  min-width: 0;
+  background: var(--surface-inset);
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+.branch-editor { flex-direction: column; width: 100%; }
+.branch-editor :is(input, select, .card-actions) { width: 100%; min-width: 0; }
+.branch-editor :is(input, select) {
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  padding: 4px;
+  background: var(--surface-card);
+}
+.branch-editor .card-actions { margin: 0; padding: 0; border: 0; }
 
 /* 任务卡 task：顶栏轻量「任务」胶囊 + 标题左侧 15×15 实体勾选框 */
 
@@ -4328,7 +4403,7 @@
   line-height: 1.42;
 }
 
-.node-type-badge--idea {
+.node-type-badge--decision {
   border-color: var(--idea-badge-border);
   color: var(--idea-badge-ink);
 }

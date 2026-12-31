@@ -72,8 +72,10 @@ import {
   setFormMarker,
   setCardColor,
   validateTagInput,
-  readTaskDone,
-  setTaskDone,
+  CARD_FORMS,
+  checkTask,
+  resolveCard,
+  withTaskDetails,
   parseCompareColumns,
   formatCompareDetails,
   swapCompareColumns as swapCompareColumnsPure,
@@ -1963,7 +1965,11 @@ export function useBoardStore() {
     return mutateDoc(
       (docCur) => ({
         ...docCur,
-        nodes: docCur.nodes.map((n) => (n.id === nodeId ? { ...n, [field]: nextValue } : n)),
+        nodes: docCur.nodes.map((n) => {
+          if (n.id !== nodeId) return n;
+          if (field === 'details' && resolveCard(n).form === 'task') return withTaskDetails(n, nextValue);
+          return { ...n, [field]: nextValue };
+        }),
       }),
       { coalesceKey },
     );
@@ -2023,10 +2029,10 @@ export function useBoardStore() {
 
   /**
    * 设置卡片形态标记：'auto' 移除标记；其余 7 个 token
-   * （general | task | idea | question | points | horizontal | compare）写回唯一标记。
+   * （general | task | decision | question | points | horizontal | compare）写回唯一标记。
    * 选要点/列表时若已有横排标记则沿用横排，否则默认纵列。
    */
-  const FORM_MARKER_TOKENS = ['general', 'task', 'idea', 'question', 'points', 'horizontal', 'compare'];
+  const FORM_MARKER_TOKENS = [...CARD_FORMS, 'horizontal'];
   function setNodeForm(nodeId, form) {
     const nextMarker = form === 'auto' || form == null ? null : form;
     if (nextMarker && !FORM_MARKER_TOKENS.includes(nextMarker)) return false;
@@ -2099,14 +2105,17 @@ export function useBoardStore() {
 
   /** 设置任务完成态：true 写入唯一 `状态:完成` 隐藏标记，false 移除全部状态标记；支持撤销/重做与保存失败回滚 */
   function setNodeTaskDone(nodeId, done) {
-    return updateNodeTags(nodeId, (tags) => setTaskDone(tags, Boolean(done)));
+    return mutateDoc(doc => ({
+      ...doc,
+      nodes: doc.nodes.map(node => node.id === nodeId ? checkTask(node, done) : node),
+    }));
   }
 
   /** 乐观切换任务完成态（卡面勾选框 / 抽屉开关共用）；撤销栈与保存回滚沿用统一文档管线 */
   function toggleTaskDone(nodeId) {
     const lr = liveRef.current;
-    if (!lr.doc.nodes.some((n) => n.id === nodeId)) return false;
-    return updateNodeTags(nodeId, (tags) => setTaskDone(tags, !readTaskDone(tags)));
+    const node = lr.doc.nodes.find(n => n.id === nodeId);
+    return node && setNodeTaskDone(nodeId, !resolveCard(node).taskDone);
   }
 
   // ---------- 对照卡双栏动作（乐观更新 + 撤销/重做，统一经 mutateDoc 保存与回滚） ----------
@@ -2392,7 +2401,7 @@ export function useBoardStore() {
       if (!newRect) return;
       const sourceRect = sourceId ? rectForNode(sourceId, cur.positions, sizes) : null;
       const unionRect = unionRects([newRect, sourceRect]) || newRect;
-      const safeRect = safeRectForPlacement(true);
+      const safeRect = safeRectForPlacement(liveRef.current.drawerOpen);
       let vp;
       try {
         vp = api.getViewport();
@@ -2587,7 +2596,7 @@ export function useBoardStore() {
       doc: nextDoc,
       positions: nextPositions,
       selection: { type: 'node', id },
-      drawerOpen: true,
+      drawerOpen: !isNarrowWindow(),
       drawerTab: 'inspect',
       editingEdgeId: null,
     });
@@ -2622,14 +2631,14 @@ export function useBoardStore() {
       } catch {
         /* 使用默认视口 */
       }
-      const center = safeRectCenterToFlow({ safeRect: safeRectForPlacement(true), viewport: vp });
+      const center = safeRectCenterToFlow({ safeRect: safeRectForPlacement(!isNarrowWindow()), viewport: vp });
       preferred = { x: center.x - own.width / 2, y: center.y - own.height / 2 };
     }
     const placement = placeNewNode(lr, id, own, { sourceId, mode, preferred });
     return commitNewNode({ lr, node, placement, sourceId, mode, direction: dir, preferred });
   }
 
-  function addSerialChild(sourceId) {
+  function addSerialChild(sourceId, label = '') {
     const lr = liveRef.current;
     if (!lr.doc.id) return null;
     const sid = sourceId || (lr.selection?.type === 'node' ? lr.selection.id : null);
@@ -2644,7 +2653,7 @@ export function useBoardStore() {
     const node = createNode(newId);
     const own = estimateNodeSize(node);
     const placement = placeNewNode(lr, newId, own, { sourceId: sid, mode: 'child' });
-    const edge = { id: `${sid}->${newId}`, source: sid, target: newId, label: '' };
+    const edge = { id: `${sid}->${newId}`, source: sid, target: newId, label };
     return commitNewNode({
       lr,
       node,
@@ -2795,7 +2804,7 @@ export function useBoardStore() {
     return true;
   }
 
-  function connectNodes(connection) {
+  function connectNodes(connection, label = '') {
     const lr = liveRef.current;
     if (!lr.doc.id) return false;
     const res = normalizeConnection(connection, lr.doc.edges);
@@ -2806,7 +2815,7 @@ export function useBoardStore() {
     const ids = new Set(lr.doc.nodes.map((n) => n.id));
     if (!ids.has(res.edge.source) || !ids.has(res.edge.target)) return false;
     pushPast(snapshotNow());
-    const nextDoc = { ...lr.doc, edges: [...lr.doc.edges, res.edge] };
+    const nextDoc = { ...lr.doc, edges: [...lr.doc.edges, { ...res.edge, label }] };
     syncState({
       doc: nextDoc,
       selection: { type: 'edge', id: res.edge.id },

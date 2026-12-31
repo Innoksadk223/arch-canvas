@@ -52,7 +52,7 @@ export function planBatchNodeColor(nodes, ids, color) {
  * 批量改形态（节点级纯函数）
  * @param {Array<object>} nodes 当前全部节点
  * @param {string[]} ids 选中节点 id
- * @param {string|null} form general/task/idea/question/points/compare/horizontal 或 'auto'/null 移除形态标记
+ * @param {string|null} form general/task/decision/question/points/compare/horizontal 或 'auto'/null 移除形态标记
  * @returns {{ nodes: Array<object>, changed: boolean }}
  */
 export function planBatchNodeForm(nodes, ids, form) {

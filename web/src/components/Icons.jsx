@@ -408,12 +408,11 @@ export function TaskCardIcon({ size = 13, className = '' }) {
   );
 }
 
-/** 想法卡形态图标：星芒/灯丝线条印记 */
-export function IdeaCardIcon({ size = 13, className = '' }) {
+/** 判断卡 */
+export function DecisionCardIcon({ size = 13, className = '' }) {
   return (
     <Svg size={size} className={className}>
-      <path d="M12 4.2 13.8 9.1 18.8 11 13.8 12.9 12 17.8 10.2 12.9 5.2 11 10.2 9.1Z" />
-      <path d="M18.4 4v2.4M17.2 5.2h2.4" />
+      <path d="M12 2 22 12 12 22 2 12Z" />
     </Svg>
   );
 }
