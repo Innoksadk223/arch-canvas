@@ -3495,6 +3495,23 @@
   transition: none !important;
 }
 
+.canvas-stage[data-swapping] .arch-flow:not(.is-export-static) .react-flow__node.dragging::after {
+  content: '松手交换位置';
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) scale(var(--swap-scale, 1));
+  transform-origin: bottom center;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  white-space: nowrap;
+  font-size: 13px;
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+}
+
 .react-flow__node.is-resisting:not(.dragging) .node-card {
   border-color: var(--border-mid);
   box-shadow: var(--shadow-card), 0 0 0 2px var(--accent-soft);
@@ -4553,9 +4570,29 @@
   box-shadow: 0 0 0 3.5px var(--accent-soft-strong), var(--shadow-label);
 }
 
-.edge-label-editor {
-  pointer-events: all;
-  z-index: 6;
+.edge-label-editor .edge-delete {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  min-height: 36px;
+  width: max-content;
+  max-width: 184px;
+  white-space: nowrap;
+  background-color: var(--surface-chrome-solid);
+  border: 1px solid var(--border-mid);
+  box-shadow: var(--shadow-float);
+}
+
+.edge-label-editor .edge-delete:hover,
+.edge-label-editor .edge-delete:focus-visible {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+.edge-delete span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .edge-label-input {

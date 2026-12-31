@@ -247,6 +247,9 @@ export default function Canvas({ store }) {
   const pendingDragChangesRef = useRef(new Map());
   const dragRafRef = useRef(0);
   const dragIdsRef = useRef([]);
+  const dragPointerRef = useRef(null);
+  const swapIdRef = useRef(null);
+  const [isSwapping, setIsSwapping] = useState(false);
 
   // 窄屏断点订阅：缩略导航据此选择紧凑尺寸
   useEffect(() => {
@@ -293,6 +296,9 @@ export default function Canvas({ store }) {
     setMarqueePreviewIds([]);
     multiDragRef.current = null;
     dragIdsRef.current = [];
+    dragPointerRef.current = swapIdRef.current = null;
+    setIsSwapping(false);
+    setIsNodeDragging(false);
     pendingDragChangesRef.current.clear();
     if (dragRafRef.current) {
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(dragRafRef.current);
@@ -542,6 +548,10 @@ export default function Canvas({ store }) {
       onStartEditEdge: (id) => storeRef.current.startEdgeEdit(id),
       onCommitLabel: (id, label) => storeRef.current.commitEdgeLabel(id, label),
       onCancelEditEdge: () => storeRef.current.stopEdgeEdit(),
+      onDeleteEdge: (id) => {
+        const current = storeRef.current;
+        if (current.editingEdgeId === id) current.deleteEdgeById(id);
+      },
       // 连线手动弯折（拖线身掰弯走线）与复位
       onBendStart: (id) => storeRef.current.beginEdgeBend(id),
       onBendPreview: (id, bend) => storeRef.current.previewEdgeBend(id, bend),
@@ -808,6 +818,7 @@ export default function Canvas({ store }) {
           onStartEdit: handlers.onStartEditEdge,
           onCommitLabel: handlers.onCommitLabel,
           onCancelEdit: handlers.onCancelEditEdge,
+          onDeleteEdge: handlers.onDeleteEdge,
           bend,
           portOffsets: offsets,
           pillMeta: meta,
@@ -963,7 +974,11 @@ export default function Canvas({ store }) {
     const map = pendingDragChangesRef.current;
     if (!map.size) return;
     pendingDragChangesRef.current = new Map();
-    storeRef.current.applyPositionChanges(Array.from(map.values()));
+    const result = storeRef.current.applyPositionChanges(Array.from(map.values()), { pointer: dragPointerRef.current });
+    if (swapIdRef.current !== result?.swapId) {
+      swapIdRef.current = result?.swapId;
+      setIsSwapping(Boolean(result?.swapId));
+    }
   }, []);
 
   const queueDragPosition = useCallback(
@@ -1340,7 +1355,14 @@ export default function Canvas({ store }) {
     triggerDragPulse(node?.id, current.doc?.edges || []);
   }, []);
 
-  const handleNodeDragStop = useCallback((_event, node) => {
+  const trackDragPointer = useCallback((event) => {
+    if (dragIdsRef.current.length !== 1) return;
+    const point = event.touches?.[0] || event.changedTouches?.[0] || event;
+    dragPointerRef.current = rf.screenToFlowPosition({ x: point.clientX, y: point.clientY });
+  }, [rf]);
+
+  const handleNodeDragStop = useCallback((event, node) => {
+    trackDragPointer(event);
     flushPendingDragChanges();
     const md = multiDragRef.current;
     const stored = dragIdsRef.current;
@@ -1356,8 +1378,10 @@ export default function Canvas({ store }) {
     dragIdsRef.current = [];
     setInkPulseDragging(false);
     setIsNodeDragging(false);
-    storeRef.current.handleNodeDragStop({ draggedIds });
-  }, [flushPendingDragChanges]);
+    storeRef.current.handleNodeDragStop({ draggedIds, swapId: swapIdRef.current });
+    dragPointerRef.current = swapIdRef.current = null;
+    setIsSwapping(false);
+  }, [flushPendingDragChanges, trackDragPointer]);
 
   const handleEdgeClick = useCallback((event, edge) => {
     event.stopPropagation?.();
@@ -1515,8 +1539,12 @@ export default function Canvas({ store }) {
       ref={stageRef}
       className={`canvas-stage${isPanMode ? ' is-pan-mode' : ''}${isMarqueeMode ? ' is-marquee-mode' : ''}${isPanning ? ' is-panning' : ''}${isNodeDragging ? ' is-node-dragging' : ''}${layoutSettling ? ' is-layout-settling' : ''}`.trim()}
       data-canvas-mode={resolvedMode}
+      data-swapping={isSwapping || undefined}
       data-node-dragging={isNodeDragging ? 'true' : undefined}
-      style={isPanMode ? { cursor: isPanning ? 'grabbing' : 'grab' } : undefined}
+      style={{
+        cursor: isPanMode ? (isPanning ? 'grabbing' : 'grab') : undefined,
+        '--swap-scale': isSwapping ? Math.max(1, 1 / rf.getZoom()) : undefined,
+      }}
       onPointerDownCapture={handleStagePointerDownCapture}
       onPointerMove={handleStagePointerMove}
       onPointerUp={handleStagePointerUp}
@@ -1543,6 +1571,7 @@ export default function Canvas({ store }) {
         onPaneClick={handlePaneClick}
         onMove={handleMove}
         onNodeDragStart={handleNodeDragStart}
+        onNodeDrag={trackDragPointer}
         onNodeDragStop={handleNodeDragStop}
         onMoveEnd={handleMoveEnd}
         nodesDraggable={!isPanMode}

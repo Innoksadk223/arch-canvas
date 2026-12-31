@@ -10,6 +10,7 @@ import {
   REPULSION_RANGE,
   computeRectsOverlap,
   applyDragRepulsion,
+  previewCardDrag,
   resolveCardOverlaps,
   settleDragRelease,
 } from './src/utils/cardRepulsion.js';
@@ -36,6 +37,32 @@ function deepFreeze(obj) {
   for (const value of Object.values(obj)) deepFreeze(value);
   return obj;
 }
+
+const slots = deepFreeze({ a: { x: 0, y: 0 }, b: { x: 420, y: 0 }, c: { x: 420, y: 240 } });
+const sizes = { a: STD, b: STD, c: WIDE };
+test('靠近只预览，原卡不逃走，拖到原位后精确互换', () => {
+  for (const x of [180, 220, 300, 350]) {
+    const view = previewCardDrag(slots, sizes, 'a', { x, y: 0 }, { x: x + 16, y: 15 });
+    assert.deepEqual(view.positions, { ...slots, a: { x, y: 0 } });
+    assert.equal(view.swapId, undefined);
+  }
+  const swap = previewCardDrag(slots, sizes, 'a', slots.b, { x: 436, y: 15 });
+  assert.equal(swap.swapId, 'b');
+  assert.deepEqual(swap.positions, { a: slots.b, b: slots.a, c: slots.c });
+});
+test('从角落抓起拖到宽卡中心，换位后不重叠', () => {
+  const swap = previewCardDrag(slots, sizes, 'a', { x: 590, y: 285 }, { x: 606, y: 300 });
+  assert.equal(swap.swapId, 'c');
+  const settled = settleDragRelease(swap.positions, sizes, ['a', 'c']);
+  assert.deepEqual(settled.positions, { a: slots.c, b: slots.b, c: slots.a });
+  assert.deepEqual(computeRectsOverlap(settled.positions, sizes, 24), []);
+});
+test('离开换位区恢复目标，移向空白交还普通拖动', () => {
+  const back = previewCardDrag(slots, sizes, 'a', { x: 310, y: 0 }, { x: 426, y: 60 });
+  assert.deepEqual(back.positions.b, slots.b);
+  assert.equal(back.swapId, undefined);
+  assert.equal(previewCardDrag(slots, sizes, 'a', { x: -300, y: 20 }), null);
+});
 
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));

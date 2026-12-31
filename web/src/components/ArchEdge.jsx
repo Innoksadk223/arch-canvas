@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BaseEdge, EdgeLabelRenderer, useEdges, useReactFlow } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, EdgeToolbar, useEdges, useReactFlow } from '@xyflow/react';
+import { TrashIcon } from './Icons.jsx';
 import { isImeComposing } from '../utils/dom.js';
 import { useHoveredEdgeId, setHoveredEdgeId, clearHoveredEdgeId } from '../utils/edgeHover.js';
 import { computeEdgeGeometry, computeEdgeArrowGeometry, findNearestT, bendFromPointer, clampGrabT } from '../utils/edgeGeometry.js';
@@ -44,6 +45,7 @@ export default function ArchEdge({
     isEditing = false,
     onCommitLabel,
     onCancelEdit,
+    onDeleteEdge,
     onStartEdit,
     bend = null,
     direction = 'forward',
@@ -162,8 +164,9 @@ export default function ArchEdge({
     }
   }
 
-  function onBlur() {
-    if (composingRef.current) return;
+  function onBlur(event) {
+    // Tab 在标签和删除按钮间移动时保留草稿；焦点离开整个编辑框才提交。
+    if (composingRef.current || event.currentTarget.contains(event.relatedTarget)) return;
     commit();
   }
 
@@ -509,34 +512,46 @@ export default function ArchEdge({
         onDoubleClick={handleHandleDoubleClick}
       />
       {isEditing ? (
-        <EdgeLabelRenderer>
-          <div
-            className="edge-label-editor nodrag nopan"
-            style={{ transform: `translate(-50%, -50%) translate(${placementX}px, ${placementY}px)` }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
+        <EdgeToolbar
+          edgeId={id}
+          isVisible
+          x={placementX}
+          y={placementY}
+          className="edge-label-editor nodrag nopan"
+          onBlur={onBlur}
+          style={{ zIndex: 6 }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <input
+            ref={inputRef}
+            className="edge-label-input nodrag nowheel nopan"
+            type="text"
+            value={draft}
+            placeholder="输入关系标签，如：证据汇合"
+            aria-label="编辑连线关系标签"
+            onChange={(e) => setDraft(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              composingRef.current = false;
+              setDraft(e.currentTarget.value);
+            }}
+            onKeyDown={onKeyDown}
+          />
+          <button
+            type="button"
+            className="btn btn-small btn-danger-ghost edge-delete"
+            title={`仅删除 ${source} → ${target} 的连线，保留两张卡片`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onDeleteEdge(id)}
           >
-            <input
-              ref={inputRef}
-              className="edge-label-input nodrag nowheel nopan"
-              type="text"
-              value={draft}
-              placeholder="输入关系标签，如：证据汇合"
-              aria-label="编辑连线关系标签"
-              onChange={(e) => setDraft(e.target.value)}
-              onCompositionStart={() => {
-                composingRef.current = true;
-              }}
-              onCompositionEnd={(e) => {
-                composingRef.current = false;
-                setDraft(e.currentTarget.value);
-              }}
-              onKeyDown={onKeyDown}
-              onBlur={onBlur}
-            />
-          </div>
-        </EdgeLabelRenderer>
+            <TrashIcon size={14} />
+            删除连线{siblings.length > 1 && <span>{source} → {target}</span>}
+          </button>
+        </EdgeToolbar>
       ) : (
         shouldShowPill && (
           <EdgeLabelRenderer>

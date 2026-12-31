@@ -97,6 +97,39 @@ function pairAxisGap(pa, sa, pb, sb) {
   return { dx, dy, net: Math.max(dx, dy) };
 }
 
+/**
+ * 单卡经过其他卡时保持原来的落点可达。指针进入卡片中间区域，
+ * 或两张卡的左上角已基本对齐时，直接预览互换。离开后从起拖快照重算。
+ */
+export function previewCardDrag(origins, sizes, id, target, pointer) {
+  if (!isFinitePos(origins?.[id]) || !isFinitePos(target)) return null;
+  const size = normalizeSize(sizes[id]);
+  let near = false;
+  let aligned = null;
+  for (const [other, pos] of Object.entries(origins)) {
+    if (other === id || !isFinitePos(pos)) continue;
+    const box = normalizeSize(sizes[other]);
+    if (pairAxisGap(target, size, pos, box).net >= REPULSION_GAP) continue;
+    near = true;
+    if (isFinitePos(pointer) &&
+        Math.abs(pointer.x - pos.x - box.width / 2) <= box.width * 0.3 &&
+        Math.abs(pointer.y - pos.y - box.height / 2) <= box.height * 0.3) {
+      aligned = other;
+      break;
+    }
+    if (Math.abs(target.x - pos.x) <= Math.min(size.width, box.width) * 0.22 &&
+        Math.abs(target.y - pos.y) <= Math.min(size.height, box.height) * 0.22) {
+      aligned = other;
+    }
+  }
+  if (!near) return null;
+  if (!aligned) return { positions: { ...origins, [id]: target } };
+  return {
+    swapId: aligned,
+    positions: { ...origins, [id]: origins[aligned], [aligned]: origins[id] },
+  };
+}
+
 function rectAt(id, pos, sizes) {
   const s = sizes(id);
   return { id, x: pos.x, y: pos.y, width: s.width, height: s.height };

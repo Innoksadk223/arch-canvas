@@ -40,6 +40,7 @@ import {
   REPULSION_RANGE,
   computeRectsOverlap,
   applyDragRepulsion,
+  previewCardDrag,
   resolveCardOverlaps,
   settleDragRelease,
 } from '../utils/cardRepulsion.js';
@@ -856,6 +857,8 @@ export function useBoardStore() {
           resetSavePending(s);
           break;
         }
+        // 上一次操作的延迟保存可能在下一次拖动中触发。松手前只保存起拖时的位置。
+        const positions = dragBaselineRef.current?.positions || lr.positions;
         if (s.semantic) {
           s.semantic = false;
           s.positions = false;
@@ -865,7 +868,7 @@ export function useBoardStore() {
             desc: lr.doc.desc,
             nodes: cloneNodes(lr.doc.nodes),
             edges: cloneEdges(lr.doc.edges),
-            positions: prunePositions(lr.positions, lr.doc.nodes),
+            positions: prunePositions(positions, lr.doc.nodes),
             edgeBends: pruneEdgeBends(lr.edgeBends, lr.doc.edges),
           };
           syncState({ saving: 'saving' });
@@ -888,11 +891,10 @@ export function useBoardStore() {
           }
         } else if (s.positions) {
           s.positions = false;
-          const lr2 = liveRef.current;
           const sent = {
             boardId,
-            positions: prunePositions(lr2.positions, lr2.doc.nodes),
-            edgeBends: pruneEdgeBends(lr2.edgeBends, lr2.doc.edges),
+            positions: prunePositions(positions, lr.doc.nodes),
+            edgeBends: pruneEdgeBends(lr.edgeBends, lr.doc.edges),
           };
           syncState({ saving: 'saving' });
           try {
@@ -2775,21 +2777,22 @@ export function useBoardStore() {
     if (sel.type === 'node') {
       return deleteNodeById(sel.id);
     }
-    if (sel.type === 'edge') {
-      const edge = lr.doc.edges.find((e) => e.id === sel.id);
-      if (!edge) return false;
-      pushPast(snapshotNow());
-      const nextEdges = lr.doc.edges.filter((e) => e.id !== sel.id);
-      syncState({
-        doc: { ...lr.doc, edges: nextEdges },
-        edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
-        selection: null,
-        editingEdgeId: null,
-      });
-      scheduleSave({ semantic: true, delay: 100 });
-      return true;
-    }
-    return false;
+    return sel.type === 'edge' && deleteEdgeById(sel.id);
+  }
+
+  function deleteEdgeById(edgeId) {
+    const lr = liveRef.current;
+    if (!lr.doc.id || !lr.doc.edges.some((e) => e.id === edgeId)) return false;
+    pushPast(snapshotNow());
+    const nextEdges = lr.doc.edges.filter((e) => e.id !== edgeId);
+    syncState({
+      doc: { ...lr.doc, edges: nextEdges },
+      edgeBends: pruneEdgeBends(lr.edgeBends, nextEdges),
+      selection: null,
+      editingEdgeId: null,
+    });
+    scheduleSave({ semantic: true, delay: 100 });
+    return true;
   }
 
   function connectNodes(connection) {
@@ -2828,7 +2831,8 @@ export function useBoardStore() {
       : [];
     if (dragged.length) {
       const draggedSet = new Set(dragged);
-      const base = livePositionsFor(lr.doc.nodes, lr.positions);
+      const origins = dragged.length === 1 ? dragBaselineRef.current?.positions : null;
+      const base = livePositionsFor(lr.doc.nodes, origins || lr.positions);
       const targets = {};
       for (const c of valid) {
         const p = { x: c.position.x, y: c.position.y };
@@ -2840,7 +2844,8 @@ export function useBoardStore() {
       }
       if (targets[dragged[0]]) {
         const sizes = currentSizesMap(lr.doc.nodes);
-        const result = applyDragRepulsion(base, sizes, dragged, targets, {
+        const preview = origins && previewCardDrag(base, sizes, dragged[0], targets[dragged[0]], opts.pointer);
+        const result = preview || applyDragRepulsion(base, sizes, dragged, targets, {
           gap: REPULSION_GAP,
           range: REPULSION_RANGE,
         });
@@ -2863,6 +2868,7 @@ export function useBoardStore() {
         }
         return {
           positions: nextPositions || lr.positions,
+          swapId: result.swapId,
           pushedIds,
           resistedIds,
         };
@@ -2914,13 +2920,14 @@ export function useBoardStore() {
     if (dragged.length) {
       const sizes = currentSizesMap(lr.doc.nodes);
       const cur = livePositionsFor(lr.doc.nodes, lr.positions);
-      const settled = settleDragRelease(cur, sizes, dragged, { gap: REPULSION_GAP });
+      const anchors = opts.swapId ? [...dragged, opts.swapId] : dragged;
+      const settled = settleDragRelease(cur, sizes, anchors, { gap: REPULSION_GAP });
       let out = settled && settled.positions ? settled.positions : cur;
       let rounded = roundPositionMap(out, lr.doc.nodes);
       let movedIds = Array.isArray(settled?.movedIds) ? settled.movedIds.slice() : [];
       const remaining = computeRectsOverlap(rounded, sizes, REPULSION_GAP);
       if (remaining.length) {
-        const resolved = resolveZeroOverlap(rounded, sizes, { gap: REPULSION_GAP, anchorIds: dragged });
+        const resolved = resolveZeroOverlap(rounded, sizes, { gap: REPULSION_GAP, anchorIds: anchors });
         out = resolved.positions;
         rounded = roundPositionMap(out, lr.doc.nodes);
         for (const id of resolved.movedIds || []) if (!movedIds.includes(id)) movedIds.push(id);
@@ -3388,6 +3395,7 @@ export function useBoardStore() {
     addSerialChild,
     addSibling,
     deleteSelection,
+    deleteEdgeById,
     connectNodes,
     undo,
     redo,

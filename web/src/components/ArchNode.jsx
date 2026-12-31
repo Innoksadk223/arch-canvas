@@ -911,7 +911,7 @@ export default function ArchNode({ id, data }) {
     }
     return (
       <h3
-        className={`node-title ${dragClass}`.trim()}
+        className="node-title"
         onClick={(e) => handleEditableClick(e, 'title', (ev) => beginEdit('title', ev))}
         onDoubleClick={(e) => beginEdit('title', e)}
       >
